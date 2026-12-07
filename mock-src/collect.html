@@ -106,6 +106,7 @@
       <li>窓の形はC(ふだんは1面. <kbd>Ctrl</kbd>+<kbd>I</kbd>で取り込む元の面が横に出る). 1回取り込むと, 元の面は閉じる.</li>
       <li>取り込むと, 移動ではなくコピーになる.</li>
       <li>一覧で文字を打つと絞り込みの欄が出る. このため, 一覧での操作に文字のキーだけは使えない.</li>
+      <li>集めるときはB(ポケットに集めてから貼る), 送るときはA(送る操作は作らない)に決めた(2026-12-08).</li>
       <li>キーの割り当て(<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd>など)は仮.</li>
     </ul>
   </section>
@@ -243,6 +244,7 @@
       pasted2: b.pasted2 && !a.pasted2,
     }),
     focus: (S, c, stage) => stage.querySelector(".wins"),
+    defaults: { gather: "b", send: "a" },
   });
 })();
 </script>
