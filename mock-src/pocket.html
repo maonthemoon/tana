@@ -112,6 +112,7 @@
       <li>棚の窓をすべて閉じると, ポケットは空になる(F17).</li>
       <li>hikidashiの検索結果からポケットへ入れられる(F18). 画面のhikidashiの操作の一覧は簡略にしたもの.</li>
       <li>場面4〜6は, hikidashiでフォルダーを開くと棚の新しい窓が開く場合. 今の窓で開くか, 新しい窓で開くかは決めていない.</li>
+      <li>窓がないときはC(知らせだけ), ポケットはA(棚全体で1つ)に決めた(2026-12-08).</li>
       <li>キーの割り当て(<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>など)は仮.</li>
     </ul>
   </section>
@@ -219,6 +220,7 @@
   Mock.page({
     id: "tana-pocket", title: "棚(Tana)のポケット", root: document.getElementById("mock"), W: 1000, H: 600, groups, steps, initial, render,
     diff: (a, b) => ({ added: b.pocket.length > a.pocket.length && b.step <= 2 ? b.pocket[b.pocket.length - 1] : "", pasted: b.pasted && !a.pasted }),
+    defaults: { nowin: "c", share: "a" },
     focus: (S, c, stage) => S.step <= 2 ? null : stage.querySelector(".wins"),
   });
 })();

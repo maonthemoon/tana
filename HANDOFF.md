@@ -7,7 +7,7 @@
 - `渡しの構想メモ.md`: ユーザーが別に壁打ちした元の構想(渡し). 一部は`設計.md`で置き換わった(例: 2面の窓は「必要なときだけ」にした).
 - `mock-src/index.html`: 窓の形のモック. artifactは https://claude.ai/artifact/2kVhbukWWGj7Tpe7JG3teZ (slug `0e2bcecb-8d85-408c-9f75-b7f29d0b038e`).
 - `mock-src/collect.html`: 集める, 送るのモック(F14, F15). artifactは https://claude.ai/artifact/5Q57KTRhhcVmfQ15vJY8Mk (slug `239d318d-db2a-4b13-a2cf-d91d24922fb7`).
-- `mock-src/pocket.html`: ポケットのモック(回答待ち). artifactは https://claude.ai/artifact/DarpukgFY5Jkz8Pd2i8JeZ (slug `65e7ea2a-6a21-4d81-bf42-3aff2aeb192e`).
+- `mock-src/pocket.html`: ポケットのモック(F20, F21). artifactは https://claude.ai/artifact/DarpukgFY5Jkz8Pd2i8JeZ (slug `65e7ea2a-6a21-4d81-bf42-3aff2aeb192e`).
 
 ## 今の状態と次にやること
 
@@ -18,5 +18,6 @@
 
 ## 回答待ち
 
-- `mock-src/pocket.html`の回答: 1. 棚の窓がないときにhikidashiから入れたら(A 棚の窓が開く / B ポケットだけの小さな窓 / C 知らせだけ), 2. 棚の窓が2つあるとき(A 棚全体で1つ / B 窓ごとに別).
+- F17とF20の合わせ方: 窓がないときにhikidashiから入れた分を, いつ空にするか. 案は「最後の窓を閉じたときだけ空にする. 窓を一度も開いていなければ, サインアウトまで残す」. 窓がなくてもポケットを持つため, 棚は窓のないまま動き続ける形になる.
+- hikidashiでフォルダーを開いたとき, 棚の今の窓で開くか, 新しい窓で開くか.
 - キーの割り当て(ポケットに入れる, ポケットから貼る, 取り込みで移動する).
