@@ -107,6 +107,7 @@
       <li>取り込むと, 移動ではなくコピーになる.</li>
       <li>一覧で文字を打つと絞り込みの欄が出る. このため, 一覧での操作に文字のキーだけは使えない.</li>
       <li>集めるときはB(ポケットに集めてから貼る), 送るときはA(送る操作は作らない)に決めた(2026-12-08).</li>
+      <li>ポケットは貼ったあとも中身が残り, 自分で空にする. 棚の窓をすべて閉じると空になる(2026-12-08).</li>
       <li>キーの割り当て(<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd>など)は仮.</li>
     </ul>
   </section>
@@ -155,9 +156,9 @@
     { caption: "<strong>置き場所へ行く.</strong>",
       apply(S, c) { S.step = 4; if (c.gather === "a") { S.got = 3; S.src = ""; S.key = "Enter"; S.status = "3件そろいました"; } else { S.hk = "hou"; S.key = "hou  Enter"; } } },
     { caption: "<strong>置き場所に3件がそろう.</strong>",
-      apply(S, c) { S.step = 5; if (c.gather === "a") { S.key = ""; } else { S.hk = ""; S.at = "hou"; S.got = 3; S.pocket = []; S.sel = ""; S.key = "Ctrl+Shift+V"; S.status = "ポケットから3件をコピーしました"; } } },
+      apply(S, c) { S.step = 5; if (c.gather === "a") { S.key = ""; } else { S.hk = ""; S.at = "hou"; S.got = 3; S.sel = ""; S.key = "Ctrl+Shift+V"; S.status = "ポケットから3件をコピーしました"; } } },
     { caption: "<strong>次の作業: 作った報告資料を, 共有の「定例」フォルダーにも置く.</strong> 今は報告_12月にいる.",
-      apply(S) { Object.assign(S, { step: 6, at: "hou", src: "", hk: "", pocket: [], got: 3, sel: REPORT, key: "", status: "" }); } },
+      apply(S) { Object.assign(S, { step: 6, at: "hou", src: "", hk: "", got: 3, sel: REPORT, key: "", status: "" }); } },
     { caption: "<strong>送り先を指定する.</strong>",
       apply(S, c) { S.step = 7; if (c.send === "a") { S.hk = "teirei"; S.key = "Ctrl+C → hikidashi"; } else { S.send = "teirei"; S.key = "Ctrl+Shift+S"; } } },
     { caption: "<strong>置く.</strong>",
@@ -195,11 +196,11 @@
     const done = !!S.status;
     let html = "";
     const main = pane({ dir: S.at, rows: rowsOf(S.at), active: !S.src, sel: S.sel, newNames: S.at === "hou" ? newNames : [] });
-    const pocketOn = c.gather === "b" && S.step <= 5;
+    const pocketOn = c.gather === "b";
     const pocket = pocketOn ? `<div class="pocket"><div class="pocket__head">ポケット <span class="cnt">${S.pocket.length}件</span></div><div class="rows">` +
       (S.pocket.length ? S.pocket.map((i) => `<div class="row${ctx.flash.pocket === i ? " is-new" : ""}"><span class="ic ${PICK[i].f.t}">${ICON[PICK[i].f.t]}</span><span class="n">${esc(PICK[i].f.n)}<small>${esc(DIR[PICK[i].from].name)}から</small></span></div>`).join("")
-        : `<div class="empty">${S.step >= 5 ? "貼ったので空になった" : "まだ何もない"}</div>`) +
-      `</div><div class="status"><b>Ctrl+Shift+V</b> ここへ貼る · <b>Del</b> 外す</div></div>` : "";
+        : `<div class="empty">まだ何もない</div>`) +
+      `</div><div class="status"><b>Ctrl+Shift+V</b> ここへ貼る · <b>Del</b> 外す · <b>Ctrl+Shift+Del</b> 空にする</div></div>` : "";
     if (S.src) {
       html += win(0, 0, 960, 440, DIR[S.at].name, main + pane({ dir: S.src, cls: "is-src-c", active: true, label: "取り込む元", sel: S.srcSel,
         status: `<b>Enter</b> 取り込む · <b>Space</b> 中身 · <b>Esc</b> 閉じる` }), status, done);
@@ -217,7 +218,7 @@
       2: { gather: { a: "<b>A:</b> <kbd>Enter</kbd>で1つ目を取り込むと元の面が閉じる. もう一度<kbd>Ctrl</kbd>+<kbd>I</kbd>で仕様書を開いて選ぶ.", b: "<b>B:</b> 棚の窓で仕様書へ移り, 選んで<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd>. ポケットは2件." } },
       3: { gather: { a: "<b>A:</b> 2つ目を取り込み, 3回目の<kbd>Ctrl</kbd>+<kbd>I</kbd>でダウンロードを開いて選ぶ.", b: "<b>B:</b> ダウンロードへ移り, 選んでポケットへ. 3件." } },
       4: { gather: { a: "<b>A:</b> <kbd>Enter</kbd>で3つ目を取り込んで終わり. 置き場所は最初から開いている.", b: "<b>B:</b> ここで置き場所を決める. hikidashiで<kbd>hou</kbd>と打って報告_12月を開く." } },
-      5: { gather: { a: "<b>A:</b> 場面5で済んでいる. することはない.", b: "<b>B:</b> <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>で, ポケットの3件をまとめてコピーする. ポケットは空になる." } },
+      5: { gather: { a: "<b>A:</b> 場面5で済んでいる. することはない.", b: "<b>B:</b> <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>で, ポケットの3件をまとめてコピーする. ポケットの中身は残るので, 別の場所にも貼れる." } },
       7: { send: { a: "<b>A:</b> <kbd>Ctrl</kbd>+<kbd>C</kbd>してから, hikidashiで<kbd>teirei</kbd>と打つ.", b: "<b>B:</b> <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>で送り先の欄が出る. hikidashiと同じように<kbd>teirei</kbd>と打つ." } },
       8: { send: { a: "<b>A:</b> <kbd>Enter</kbd>で定例が新しい棚の窓で開き, <kbd>Ctrl</kbd>+<kbd>V</kbd>で貼る.", b: "<b>B:</b> <kbd>Enter</kbd>で定例へコピーされる. 棚の窓は報告_12月のまま." } },
       9: { send: { a: "<b>A:</b> 定例の窓を<kbd>Ctrl</kbd>+<kbd>W</kbd>で閉じて, 報告_12月の窓に戻る.", b: "<b>B:</b> 何もしなくてよい. 最初から報告_12月にいる." } },
