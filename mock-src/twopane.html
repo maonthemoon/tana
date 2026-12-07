@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>棚(Tana)の左右の欄と矢印のモック</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Noto+Serif+JP:wght@700&display=swap">
+<link rel="stylesheet" href="mock-kit.css">
+<style>
+  /* 画面の中: 架空のデスクトップと, 作るファイルマネージャーの窓(色はHikidashiのtheme.rsのLIGHT) */
+  .mk-layer--over { z-index: 10; }
+  .desk { position: absolute; inset: 0; background: var(--sc-wall); }
+  .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 40px; background: #f3efe7; border-top: 1px solid #dcd8ce; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .bar i { width: 26px; height: 26px; border-radius: 6px; background: #cfcabf; display: block; }
+  .bar i.me { background: var(--app-accent); }
+  .bar i.me.two { box-shadow: 4px 0 0 -1px #f3efe7, 5px 0 0 0 var(--app-accent); }
+  .clock { position: absolute; right: 14px; bottom: 12px; font-size: 12px; color: #5e5d59; }
+  .wins { position: absolute; left: 20px; top: 12px; width: 960px; height: 500px; }
+  .win { position: absolute; background: var(--app-bg); border: 1px solid var(--app-border); border-radius: 10px; overflow: hidden; color: var(--app-text);
+         box-shadow: 0 12px 32px rgba(20,20,19,.20); display: flex; flex-direction: column; }
+  .win__title { height: 30px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 12px; font-size: 12px; color: var(--app-text2); border-bottom: 1px solid var(--app-border-faint); }
+  .win__title .app { width: 14px; height: 14px; border-radius: 4px; background: var(--app-accent); }
+  .win__title .sp { flex: 1; }
+  .win__title .btns { letter-spacing: 12px; color: var(--app-text3); }
+  .win__body { flex: 1; display: flex; min-height: 0; }
+  .pane { flex: 1; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--app-border-faint); }
+  .pane:last-child { border-right: 0; }
+  .pane.is-src-c { flex: none; width: 400px; background: #fcfbf8; }
+  .pane__path { height: 34px; flex: none; display: flex; align-items: center; gap: 6px; margin: 6px 10px 2px; padding: 0 10px; border: 1px solid var(--app-border-faint); border-radius: 7px; background: var(--app-surface); font-size: 13px; color: var(--app-text2); white-space: nowrap; overflow: hidden; }
+  .pane.is-active .pane__path { border-color: #b8b4aa; color: var(--app-text); }
+  .pane__path .lbl { font-size: 11px; color: #fff; background: var(--app-accent); border-radius: 4px; padding: 1px 6px; }
+  .pane__path .sep { color: #a19f97; }
+  .caret { display: inline-block; width: 1.5px; height: 16px; background: var(--app-text); vertical-align: -3px; margin-left: 1px; }
+  .filter { height: 32px; flex: none; margin: 4px 10px 2px; padding: 0 10px; display: flex; align-items: center; gap: 8px; border-radius: 7px; background: #fff; border: 1.5px solid var(--app-accent); font-size: 14px; }
+  .filter small { margin-left: auto; font-size: 12px; color: var(--app-text3); }
+  .cols { height: 24px; flex: none; display: flex; align-items: center; padding: 0 14px 0 44px; font-size: 12px; color: var(--app-text3); border-bottom: 1px solid var(--app-border-faint); }
+  .cols span:first-child { flex: 1; }
+  .cols span { white-space: nowrap; }
+  .cols .on { color: var(--app-text); font-weight: 700; }
+  .cols .d { width: 96px; text-align: right; }
+  .rows { flex: 1; overflow: hidden; padding: 2px 0; }
+  .row { height: 28px; display: flex; align-items: center; gap: 10px; padding: 0 14px; position: relative; font-size: 13px; }
+  .row .n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .n .m { font-weight: 700; color: var(--app-accent-text); }
+  .row .d { width: 96px; text-align: right; color: var(--app-text3); font-size: 12px; white-space: nowrap; }
+  .row.is-sel { background: var(--app-muted); }
+  .row.is-sel::before { content: ""; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--app-accent); }
+  .row.is-new { animation: newrow 1.6s ease-out; }
+  @keyframes newrow { 0% { background: #f6d9cc; } 100% { background: var(--app-muted); } }
+  .ic { width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; font-size: 9px; font-weight: 700; color: #fff; flex: none; }
+  .ic.fd { background: #e8c468; color: #6b5313; }
+  .ic.xl { background: #1d7044; }
+  .ic.pp { background: #c4552f; }
+  .ic.pdf { background: #b3261e; font-size: 7px; }
+  .ic.img { background: #6a9bcc; }
+  .ic.doc { background: #2b5797; }
+  .ic.zip { background: #8d8b84; }
+  .status { height: 26px; flex: none; background: var(--app-subtle); display: flex; align-items: center; padding: 0 14px; font-size: 12px; color: var(--app-text3); white-space: nowrap; overflow: hidden; gap: 12px; }
+  .status b { color: var(--app-text2); font-weight: 500; }
+  .status.done { color: #2e6b3a; }
+  /* Hikidashiの窓(簡略) */
+  .hk { position: absolute; left: 200px; top: 40px; width: 600px; background: var(--app-bg); border: 1px solid var(--app-border); border-radius: 10px; overflow: hidden; box-shadow: 0 12px 32px rgba(20,20,19,.22); color: var(--app-text); }
+  .hk__in { height: 52px; display: flex; align-items: center; padding: 0 18px; font-size: 19px; border-bottom: 1px solid var(--app-border-faint); }
+  .hk__row { height: 48px; display: flex; align-items: center; gap: 12px; padding: 0 18px; background: var(--app-muted); position: relative; }
+  .hk__row::before { content: ""; position: absolute; left: 6px; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: var(--app-accent); }
+  .hk__row .ic { width: 26px; height: 26px; }
+  .hk__row b { display: block; font-size: 15px; font-weight: 400; }
+  .hk__row small { display: block; font-size: 12px; color: var(--app-text3); }
+  .hk__st { height: 28px; background: var(--app-subtle); display: flex; align-items: center; padding: 0 18px; font-size: 12px; color: var(--app-text3); }
+  /* 操作の説明(案によって違うもの) */
+  .how { position: absolute; left: 0; top: 452px; max-width: 760px; padding: 8px 12px; border-radius: 8px; background: #fffaf2; border: 1px solid #e3c9a8; font-size: 13px; color: #4a3a22; box-shadow: 0 4px 12px rgba(0,0,0,.08); }
+  .how b { color: #8a4b1e; }
+  .mk-keycap { left: auto; bottom: auto; right: 24px; top: 18px; transform: none; }
+  /* ページ */
+  .mk-decided { margin: 24px 0 8px; }
+  .mk-decided h2 { font-size: 17px; margin: 0 0 6px; }
+  .mk-decided ul { margin: 0; padding-left: 1.3em; color: var(--pg-text2); font-size: 14px; }
+  /* 左右の欄と, 間の帯 */
+  .win__body.two { background: var(--app-subtle); gap: 0; }
+  .two .pane { background: var(--app-bg); border-right: 0; }
+  .lane { flex: none; width: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: var(--app-subtle); border-left: 1px solid var(--app-border); border-right: 1px solid var(--app-border); }
+  .abtn { width: 44px; height: 44px; border-radius: 12px; background: var(--app-bg); border: 1px solid var(--app-border); box-shadow: 0 1px 3px rgba(0,0,0,.08); display: grid; place-items: center; font-size: 20px; color: var(--app-text2); position: relative; }
+  .abtn small { position: absolute; top: 46px; font-size: 10px; color: var(--app-text3); white-space: nowrap; }
+  .abtn.is-ready { color: var(--app-accent-text); border-color: var(--app-accent); }
+  .abtn.is-off { opacity: .35; }
+  .abtn.is-press { background: var(--app-accent); color: #fff; border-color: var(--app-accent); transform: scale(.94); }
+  .pane__head { height: 22px; flex: none; display: flex; align-items: center; padding: 6px 14px 0; font-size: 11px; color: var(--app-text3); letter-spacing: .04em; }
+  .pane.is-active .pane__head { color: var(--app-accent-text); font-weight: 700; }
+  .cursor { position: absolute; z-index: 6; width: 0; height: 0; border-left: 8px solid transparent; border-right: 8px solid transparent; border-bottom: 18px solid #1b1b1b; transform: rotate(-30deg); filter: drop-shadow(0 1px 1px rgba(255,255,255,.9)); }
+  .tag { position: absolute; z-index: 5; padding: 5px 10px; border-radius: 8px; background: #2f5d8a; color: #fff; font-size: 13px; line-height: 1.45; box-shadow: 0 4px 12px rgba(0,0,0,.18); max-width: 280px; }
+  .tag::after { content: ""; position: absolute; width: 0; height: 0; border: 7px solid transparent; }
+  .tag.up::after { top: -14px; left: 18px; border-bottom-color: #2f5d8a; }
+  .tag.left::after { left: -14px; top: 10px; border-right-color: #2f5d8a; }
+</style>
+</head>
+<body>
+<main class="mk-page">
+  <header class="mk-head">
+    <h1>棚(Tana)の左右の欄と矢印</h1>
+    <p><kbd>Ctrl</kbd>+<kbd>I</kbd>で右の欄を出すと, 左右の欄の間に帯ができ, →(送る)と←(取り込む)のボタンが上下に並びます. 場面1〜4は右から左へ取り込む流れ, 場面5〜7は左から右へ送る流れです. 軸の欄でA/Bを押すと, その場面の画面が描き変わります. ファイル名と場所は架空です.</p>
+  </header>
+  <div id="mock"></div>
+  <section class="mk-decided">
+    <h2>決まっていること(このモックの前提)</h2>
+    <ul>
+      <li>左右の欄の間に帯を置き, →と←のボタンを上下に並べる. 選んだ側から向こう側へのボタンだけが押せる. 押すとコピー, <kbd>Shift</kbd>を押しながら押すと移動(2026-12-08. ユーザーの提案).</li>
+      <li>ポケットは一時的に集める場所として残す. 左右のフォルダーの間は, 矢印でコピーする(同じ提案).</li>
+      <li>ここでは, <kbd>Ctrl</kbd>+<kbd>I</kbd>で出る欄を「右の欄」と呼ぶ(これまでの「取り込み欄」. 送ることもできるようになるため).</li>
+      <li>右の欄を出している間, ポケット欄をどう出すかは, まだ決めていない(このモックでは描いていない).</li>
+    </ul>
+  </section>
+</main>
+
+<script src="mock-kit.js"></script>
+<script>
+(() => {
+  const { parts, esc } = Mock;
+
+  const groups = [
+    { key: "keep", title: "1. 矢印で1回コピーしたあと, 右の欄は", scenes: [3, 4], options: [
+      { value: "a", label: "A 閉じる(F12のまま)", note: "1回で済む取り込みでは, すぐ1面に戻る. 続けて送る, 取り込むときは, Ctrl+Iでまた出す." },
+      { value: "b", label: "B 開いたまま", note: "続けて何回でも送る, 取り込むができる. 要らなくなったら Esc か × で閉じる. 閉じ忘れると窓が広いまま." },
+    ] },
+    { key: "key", title: "2. キーボードで送る(左 → 右)", scenes: [6], options: [
+      { value: "a", label: "A ボタンだけ", note: "送るのはマウスで→を押す. キーは増えない. 取り込みは今までどおり右の欄で Enter." },
+      { value: "b", label: "B Ctrl+→ / Ctrl+←", note: "選んだファイルを, 矢印の向きへ送る. ボタンと同じ向きなので覚えやすい. 右の欄の Enter(取り込む)も残す." },
+    ] },
+  ];
+
+  const F = (n, t, d) => ({ n, t, d });
+  const DIR = {
+    hou:  { name: "報告_12月", path: ["Box", "ProjectA", "報告_12月"], rows: [F("参考", "fd", "12/02 09:00"), F("報告資料_12月.pptx", "pp", "12/07 12:10")] },
+    dl:   { name: "ダウンロード", path: ["ダウンロード"], rows: [F("IMG_0415.jpg", "img", "12/07 11:02"), F("setup_tool.zip", "zip", "11/28 19:44"), F("測定結果_EVT_ch3.pdf", "pdf", "12/07 09:40"), F("見積_ALPHA社_v3.xlsx", "xl", "12/06 17:12")] },
+    kyou: { name: "定例", path: ["Box", "共有", "定例"], rows: [F("議事録_1201.docx", "doc", "12/01 18:00"), F("定例_11月.pptx", "pp", "11/28 10:00")] },
+  };
+  const ICON = { fd: "", xl: "X", pp: "P", pdf: "PDF", img: "▲", doc: "W", zip: "Z" };
+  const GET = "測定結果_EVT_ch3.pdf", SEND = "報告資料_12月.pptx";
+  const ALL = Object.values(DIR).flatMap((d) => d.rows);
+
+  const initial = () => ({ step: 0, right: "", side: "L", lsel: "", rsel: "", lplus: [], rplus: [], press: "", rpath: "", key: "", status: "" });
+  const steps = [
+    { caption: "<strong>いつもは1面.</strong> 報告_12月を開いている.",
+      apply(S) { S.step = 0; } },
+    { caption: "<strong>右の欄を出す.</strong> 左右の間に帯ができ, →と←のボタンが並ぶ. 右の欄にダウンロードを開く.",
+      apply(S) { Object.assign(S, { step: 1, right: "dl", side: "R", key: "Ctrl+I" }); } },
+    { caption: "<strong>右の欄で, 持ってくるファイルを選ぶ.</strong> 右で選んだので, ←(取り込む)だけが押せる.",
+      apply(S) { Object.assign(S, { step: 2, rsel: GET, key: "" }); } },
+    { caption: "<strong>←を押して取り込む.</strong> 左の報告_12月にコピーされる.",
+      apply(S, c) { Object.assign(S, { step: 3, lplus: [GET], press: "L", status: `コピーしました: ${GET} → 報告_12月` });
+        if (c.keep === "a") { S.right = ""; S.side = "L"; } } },
+    { caption: "<strong>次に, 報告資料を共有の「定例」へ送りたい.</strong> 右の欄に定例を開き, 左で報告資料を選ぶ.",
+      apply(S, c) { Object.assign(S, { step: 4, right: "kyou", side: "L", lsel: SEND, rsel: "", press: "", status: "" });
+        S.key = c.keep === "a" ? "Ctrl+I → teirei" : "右の欄のパスに teirei"; } },
+    { caption: "<strong>左で選んだので, →(送る)だけが押せる.</strong>",
+      apply(S) { Object.assign(S, { step: 5, key: "" }); } },
+    { caption: "<strong>送る.</strong> 右の定例にコピーされる.",
+      apply(S, c) { Object.assign(S, { step: 6, rplus: [SEND], status: `コピーしました: ${SEND} → 定例` });
+        if (c.key === "a") { S.press = "R"; S.key = ""; } else { S.press = "R"; S.key = "Ctrl+→"; }
+        if (c.keep === "a") { S.right = "kyou"; } } },
+    { caption: "<strong>作業を続ける.</strong>",
+      apply(S, c) { Object.assign(S, { step: 7, press: "", key: c.keep === "a" ? "" : "Esc", status: "" }); S.right = ""; S.side = "L"; } },
+  ];
+
+  const crumbs = (a) => a.map(esc).join(` <span class="sep">›</span> `);
+  const rowsOf = (d, plus) => DIR[d].rows.concat(plus.map((n) => ALL.find((r) => r.n === n)));
+  function rowsHtml(rows, sel, newNames) {
+    return rows.slice().sort((x, y) => (x.t === "fd") !== (y.t === "fd") ? (x.t === "fd" ? -1 : 1) : x.n.localeCompare(y.n, "ja"))
+      .map((f) => `<div class="row${f.n === sel ? " is-sel" : ""}${newNames.includes(f.n) ? " is-new" : ""}"><span class="ic ${f.t}">${ICON[f.t]}</span><span class="n">${esc(f.n)}</span><span class="d">${f.d}</span></div>`).join("");
+  }
+  const pane = (o) => `<div class="pane${o.active ? " is-active" : ""}">${o.head ? `<div class="pane__head">${o.head}</div>` : ""}<div class="pane__path">${crumbs(DIR[o.dir].path)}</div>` +
+    `<div class="cols"><span class="on">名前 ▲</span><span class="d">更新日時</span></div><div class="rows">${rowsHtml(o.rows, o.sel, o.newNames || [])}</div></div>`;
+  const tag = (x, y, dir, html) => `<div class="tag ${dir}" style="left:${x}px;top:${y}px">${html}</div>`;
+
+  function render(S, c, ctx) {
+    const lNew = ctx.flash.lplus ? S.lplus : [], rNew = ctx.flash.rplus ? S.rplus : [];
+    const left = pane({ dir: "hou", rows: rowsOf("hou", S.lplus), active: S.side === "L", sel: S.lsel, newNames: lNew, head: S.right ? "左" : "" });
+    let body, w = 560, keys;
+    if (S.right) {
+      const canR = S.side === "L" && S.lsel, canL = S.side === "R" && S.rsel;
+      const kR = c.key === "b" ? "Ctrl+→" : "", kL = c.key === "b" ? "Ctrl+←" : "Enter";
+      const lane = `<div class="lane"><div class="abtn${S.press === "R" ? " is-press" : canR ? " is-ready" : " is-off"}">→${kR ? `<small>${kR}</small>` : ""}</div>` +
+        `<div style="height:8px"></div><div class="abtn${S.press === "L" ? " is-press" : canL ? " is-ready" : " is-off"}">←<small>${kL}</small></div></div>`;
+      body = `<div class="win__body two">${left}${lane}${pane({ dir: S.right, rows: rowsOf(S.right, S.right === "kyou" ? S.rplus : []), active: S.side === "R", sel: S.rsel, newNames: rNew, head: "右" })}</div>`;
+      w = 960;
+      keys = `<b>→ / ←</b> 押すとコピー · <b>Shift</b>+押すと移動 · <b>Tab</b> 左右を移る · <b>Esc</b> 右の欄を閉じる`;
+    } else {
+      body = `<div class="win__body">${left}</div>`;
+      keys = `<b>Space</b> 中身 · <b>Enter</b> 開く · <b>Ctrl+I</b> 右の欄 · <b>Ctrl+P</b> ポケットへ`;
+    }
+    let html = `<div class="win" style="left:0;top:0;width:${w}px;height:440px"><div class="win__title"><span class="app"></span>報告_12月<span class="sp"></span><span class="btns">— □ ×</span></div>` +
+      `${body}<div class="status${S.status ? " done" : ""}">${S.status || keys}</div></div>`;
+    if (S.step === 1) html += tag(60, 220, "up", "<b>左</b>: 今いるフォルダー") + tag(600, 240, "up", "<b>右の欄</b>: もう1つのフォルダー. パスを打つか貼って開く") +
+      tag(452, 300, "up", "<b>間の帯</b><br><b>→</b> 左から右へ送る<br><b>←</b> 右から左へ取り込む");
+    // マウスの位置
+    if (S.press === "L" && S.step === 3 && S.right) html += `<div class="cursor" style="left:486px;top:236px"></div>`;
+    if (S.press === "R" && c.key === "a") html += `<div class="cursor" style="left:486px;top:178px"></div>`;
+    const how = {
+      3: { k: "keep", a: "<b>A:</b> コピーしたら右の欄は閉じて, 1面に戻る.", b: "<b>B:</b> 右の欄は開いたまま. 続けて取り込める." },
+      4: { k: "keep", a: "<b>A:</b> 右の欄は閉じていたので, <kbd>Ctrl</kbd>+<kbd>I</kbd>でもう一度出し, <kbd>teirei</kbd>と打って定例を開く.", b: "<b>B:</b> 右の欄は開いたままなので, 右の欄のパスに<kbd>teirei</kbd>と打って定例へ移る." },
+      6: { k: "key", a: "<b>A:</b> マウスで→を押す.", b: "<b>B:</b> 左で選んだまま<kbd>Ctrl</kbd>+<kbd>→</kbd>. マウスで→を押してもよい." },
+      7: { k: "keep", a: "<b>A:</b> 送ったら右の欄は閉じている. 何もしなくてよい.", b: "<b>B:</b> 右の欄を<kbd>Esc</kbd>で閉じる." },
+    }[S.step];
+    const howHtml = how ? `<div class="how">${how[c[how.k]]}</div>` : "";
+
+    ctx.layer("desk").innerHTML = `<div class="desk"></div><div class="bar"><i></i><i></i><i class="me"></i><i></i></div><div class="clock">13:05</div>`;
+    ctx.layer("app").innerHTML = `<div class="wins">${html}${howHtml}</div>`;
+    ctx.layer("over").innerHTML = parts.keycap(S.key);
+  }
+
+  Mock.page({
+    id: "tana-two", title: "棚(Tana)の左右の欄と矢印", root: document.getElementById("mock"), W: 1000, H: 600, groups, steps, initial, render,
+    diff: (a, b) => ({ lplus: b.lplus.length > a.lplus.length, rplus: b.rplus.length > a.rplus.length }),
+    focus: (S, c, stage) => stage.querySelector(".wins"),
+  });
+})();
+</script>
+</body>
+</html>

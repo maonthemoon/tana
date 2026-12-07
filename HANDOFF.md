@@ -9,13 +9,15 @@
 - `mock-src/collect.html`: 集める, 送るのモック(F14, F15). artifactは https://claude.ai/artifact/5Q57KTRhhcVmfQ15vJY8Mk (slug `239d318d-db2a-4b13-a2cf-d91d24922fb7`).
 - `mock-src/pocket.html`: ポケットのモック(F20, F21). artifactは https://claude.ai/artifact/DarpukgFY5Jkz8Pd2i8JeZ (slug `65e7ea2a-6a21-4d81-bf42-3aff2aeb192e`).
 - `mock-src/keys.html`: キーのモック(F24〜F27). 「元の面」を「取り込み欄」と呼び直した. artifactは https://claude.ai/artifact/RJh4nbxCheV7bkQv1NdV8r (slug `c4d3a9bc-b977-448a-b6b5-94dc4b141567`).
+- `mock-src/twopane.html`: 左右の欄と矢印のモック(回答待ち). artifactは https://claude.ai/artifact/SNq3te3F9N4K7w8jU2YVa5 (slug `cd80b28a-df12-49e7-aa59-c35de5e4a936`).
 
 ## 今の状態と次にやること
 
 - 名前は棚(Tana)に決めた(F11).
-- 設計の壁打ちは一区切り(F1〜F27). 次は, 会社PCで一覧を読む速さを測る小さなexe(実装の前の確認).
+- 設計の壁打ちの続き(F28, F29で左右の欄と矢印を足した). 次は`twopane.html`の回答. そのあと, 会社PCで一覧を読む速さを測る小さなexe(実装の前の確認).
 - 実装はhikidashi v1の決まっていることを作り終えてから(F9).
 
 ## 回答待ち
 
-- なし.
+- `mock-src/twopane.html`の回答: 1. 矢印で1回コピーしたあと右の欄は(A 閉じる(F12のまま) / B 開いたまま), 2. キーボードで送る(A ボタンだけ / B `Ctrl+→`, `Ctrl+←`).
+- 右の欄を出している間, ポケット欄をどう出すか.
