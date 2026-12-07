@@ -90,6 +90,7 @@
   .tag::after { content: ""; position: absolute; width: 0; height: 0; border: 7px solid transparent; }
   .tag.up::after { top: -14px; left: 18px; border-bottom-color: #2f5d8a; }
   .tag.down::after { bottom: -14px; left: 18px; border-top-color: #2f5d8a; }
+  .arrowbtn { position: absolute; z-index: 3; left: 541px; top: 190px; width: 34px; height: 34px; border-radius: 17px; background: var(--app-bg); border: 1px solid var(--app-border); box-shadow: 0 2px 8px rgba(0,0,0,.15); display: grid; place-items: center; font-size: 18px; color: var(--app-accent-text); }
   .outline { position: absolute; z-index: 4; border: 2.5px dashed #2f5d8a; border-radius: 8px; pointer-events: none; }
   .qv { position: absolute; left: 190px; top: 50px; width: 620px; height: 380px; background: #fff; border-radius: 12px; border: 1px solid var(--app-border); box-shadow: 0 20px 48px rgba(20,20,19,.32); display: flex; flex-direction: column; overflow: hidden; color: var(--app-text); }
   .qv header { height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--app-border-faint); font-size: 14px; }
@@ -110,9 +111,10 @@
     <ul>
       <li>ここでは, <kbd>Ctrl</kbd>+<kbd>I</kbd>で窓の右半分に出る欄を「取り込み欄」, 窓の右端に出る集めたファイルの欄を「ポケット欄」と呼ぶ. これまでの文書の「元の面」は取り込み欄のこと.</li>
       <li>取り込みはコピー(<kbd>Enter</kbd>). 1回取り込むと取り込み欄は閉じる(F12, F13).</li>
+      <li>取り込み欄と左の一覧の境目に←のボタンを置く. 押すとコピーで取り込み, <kbd>Shift</kbd>を押しながら押すと移動(2026-12-08).</li>
       <li>一覧で文字を打つと絞り込みの欄が出る(F3). このため, 文字のキー1つだけの操作は作れない.</li>
-      <li>エクスプローラーと同じにするキー(案): <kbd>F2</kbd> 名前の変更, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> 新しいフォルダー, <kbd>Del</kbd> ごみ箱へ, <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>X</kbd>/<kbd>V</kbd>, <kbd>Alt</kbd>+<kbd>↑</kbd> 上の階層, <kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> 戻る, 進む, <kbd>Ctrl</kbd>+<kbd>L</kbd> パスの欄へ, <kbd>Ctrl</kbd>+<kbd>W</kbd> 窓を閉じる, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> パスとしてコピー.</li>
-      <li>棚にしかないキー(案): <kbd>Ctrl</kbd>+<kbd>I</kbd> 取り込み欄を出す, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> ポケットから貼る, ポケット欄で<kbd>Del</kbd> 外す, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Del</kbd> ポケットを空にする, <kbd>Space</kbd> 簡易な中身.</li>
+      <li>エクスプローラーと同じにするキー(F26): <kbd>F2</kbd> 名前の変更, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> 新しいフォルダー, <kbd>Del</kbd> ごみ箱へ, <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>X</kbd>/<kbd>V</kbd>, <kbd>Alt</kbd>+<kbd>↑</kbd> 上の階層, <kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> 戻る, 進む, <kbd>Ctrl</kbd>+<kbd>L</kbd> パスの欄へ, <kbd>Ctrl</kbd>+<kbd>W</kbd> 窓を閉じる, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> パスとしてコピー.</li>
+      <li>棚にしかないキー(F24〜F26): <kbd>Shift</kbd>+<kbd>Enter</kbd> 移動で取り込む, <kbd>Ctrl</kbd>+<kbd>P</kbd> ポケットに入れる, <kbd>Ctrl</kbd>+<kbd>I</kbd> 取り込み欄を出す, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> ポケットから貼る, ポケット欄で<kbd>Del</kbd> 外す, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Del</kbd> ポケットを空にする, <kbd>Space</kbd> 簡易な中身.</li>
     </ul>
   </section>
 </main>
@@ -187,6 +189,7 @@
       body += pane({ dir: "dl", rows: srcRows, cls: "is-src-c", active: true, label: "取り込む元", sel: S.srcSel, filter: S.step === 2 ? "sokutei" : "",
         status: `<b>Enter</b> コピーで取り込む · <b>${c.move === "a" ? "Shift+Enter" : "Ctrl+X → Enter"}</b> 移動 · <b>Esc</b> 閉じる` });
       w = 960;
+      body += `<div class="arrowbtn" title="押すとコピーで取り込む. Shiftを押しながらで移動">←</div>`;
     }
     if (pocketOn) {
       body += `<div class="pocket"><div class="pocket__head">ポケット <span class="cnt">${S.pocket}件</span></div><div class="rows">` +
@@ -205,7 +208,7 @@
         tag(120, 360, "down", "<b>下の帯</b>. 今使えるキーが出る");
     }
     if (S.step === 1 || S.step === 2) {
-      html += box(558, 30, 402, 384) + tag(600, 230, "up", "<b>取り込み欄</b>. 持ってくる元のフォルダーを見る欄. ここで選んだファイルを, 左の一覧(今いるフォルダー)へ持ってくる") +
+      html += box(558, 30, 402, 384) + tag(600, 230, "up", "<b>取り込み欄</b>. 持ってくる元のフォルダーを見る欄. ここで選んだファイルを, 左の一覧(今いるフォルダー)へ持ってくる") + tag(470, 240, "up", "<b>←</b> 押すと取り込む") +
         tag(60, 230, "up", "<b>今いるフォルダー</b>(報告_12月). 取り込んだファイルはここに入る");
     }
     if (S.step === 4) html += box(558, 30, 302, 384) + tag(580, 250, "up", "<b>ポケット欄</b>. 集めたファイルの一覧. 棚のどの窓にも同じものが出る");
@@ -227,6 +230,7 @@
     id: "tana-keys", title: "棚(Tana)のキー", root: document.getElementById("mock"), W: 1000, H: 600, groups, steps, initial, render,
     diff: (a, b) => ({ got: b.got.length > a.got.length, pocket: b.pocket > a.pocket }),
     focus: (S, c, stage) => stage.querySelector(".wins"),
+    defaults: { move: "a", pocket: "a" },
   });
 })();
 </script>

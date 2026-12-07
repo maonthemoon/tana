@@ -8,15 +8,14 @@
 - `mock-src/index.html`: 窓の形のモック. artifactは https://claude.ai/artifact/2kVhbukWWGj7Tpe7JG3teZ (slug `0e2bcecb-8d85-408c-9f75-b7f29d0b038e`).
 - `mock-src/collect.html`: 集める, 送るのモック(F14, F15). artifactは https://claude.ai/artifact/5Q57KTRhhcVmfQ15vJY8Mk (slug `239d318d-db2a-4b13-a2cf-d91d24922fb7`).
 - `mock-src/pocket.html`: ポケットのモック(F20, F21). artifactは https://claude.ai/artifact/DarpukgFY5Jkz8Pd2i8JeZ (slug `65e7ea2a-6a21-4d81-bf42-3aff2aeb192e`).
-- `mock-src/keys.html`: キーのモック(F24〜F26). 「元の面」を「取り込み欄」と呼び直した. artifactは https://claude.ai/artifact/RJh4nbxCheV7bkQv1NdV8r (slug `c4d3a9bc-b977-448a-b6b5-94dc4b141567`).
+- `mock-src/keys.html`: キーのモック(F24〜F27). 「元の面」を「取り込み欄」と呼び直した. artifactは https://claude.ai/artifact/RJh4nbxCheV7bkQv1NdV8r (slug `c4d3a9bc-b977-448a-b6b5-94dc4b141567`).
 
 ## 今の状態と次にやること
 
-- 設計の壁打ちの途中. 窓の形, 絞り込み, 取り込み, ポケット, 窓の開き方まで決めた.
 - 名前は棚(Tana)に決めた(F11).
-- 次: 取り込み欄の「←」を決めたら, 設計の壁打ちは一区切り. 実装の前の速さの測定に進む.
-- 実装はhikidashi v1の決まっていることを作り終えてから(F9). その前に, 会社PCで一覧を読む速さを測る小さなexeを作る.
+- 設計の壁打ちは一区切り(F1〜F27). 次は, 会社PCで一覧を読む速さを測る小さなexe(実装の前の確認).
+- 実装はhikidashi v1の決まっていることを作り終えてから(F9).
 
 ## 回答待ち
 
-- 取り込み欄の「←」: ユーザーの回答「左矢印ボタンもあるといいかも直感的に使いやすい」. ←キーか画面のボタンか, コピーか移動かを確かめている.
+- なし.
