@@ -7,6 +7,7 @@
 - `渡しの構想メモ.md`: ユーザーが別に壁打ちした元の構想(渡し). 一部は`設計.md`で置き換わった(例: 2面の窓は「必要なときだけ」にした).
 - `mock-src/index.html`: 窓の形のモック. artifactは https://claude.ai/artifact/2kVhbukWWGj7Tpe7JG3teZ (slug `0e2bcecb-8d85-408c-9f75-b7f29d0b038e`).
 - `mock-src/collect.html`: 集める, 送るのモック(F14, F15). artifactは https://claude.ai/artifact/5Q57KTRhhcVmfQ15vJY8Mk (slug `239d318d-db2a-4b13-a2cf-d91d24922fb7`).
+- `mock-src/pocket.html`: ポケットのモック(回答待ち). artifactは https://claude.ai/artifact/DarpukgFY5Jkz8Pd2i8JeZ (slug `65e7ea2a-6a21-4d81-bf42-3aff2aeb192e`).
 
 ## 今の状態と次にやること
 
@@ -17,5 +18,5 @@
 
 ## 回答待ち
 
-- ポケット: 棚の窓が開いていないときにhikidashiからポケットへ入れたら, どうなるか(F17とF18の両方を満たす形). 棚の窓が2つあるとき, 同じポケットが見えるか.
+- `mock-src/pocket.html`の回答: 1. 棚の窓がないときにhikidashiから入れたら(A 棚の窓が開く / B ポケットだけの小さな窓 / C 知らせだけ), 2. 棚の窓が2つあるとき(A 棚全体で1つ / B 窓ごとに別).
 - キーの割り当て(ポケットに入れる, ポケットから貼る, 取り込みで移動する).

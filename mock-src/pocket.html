@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>棚(Tana)のポケットのモック</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Noto+Serif+JP:wght@700&display=swap">
+<link rel="stylesheet" href="mock-kit.css">
+<style>
+  /* 画面の中: 架空のデスクトップと, 作るファイルマネージャーの窓(色はHikidashiのtheme.rsのLIGHT) */
+  .mk-layer--over { z-index: 10; }
+  .desk { position: absolute; inset: 0; background: var(--sc-wall); }
+  .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 40px; background: #f3efe7; border-top: 1px solid #dcd8ce; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .bar i { width: 26px; height: 26px; border-radius: 6px; background: #cfcabf; display: block; }
+  .bar i.me { background: var(--app-accent); }
+  .bar i.me.two { box-shadow: 4px 0 0 -1px #f3efe7, 5px 0 0 0 var(--app-accent); }
+  .clock { position: absolute; right: 14px; bottom: 12px; font-size: 12px; color: #5e5d59; }
+  .wins { position: absolute; left: 20px; top: 12px; width: 960px; height: 500px; }
+  .win { position: absolute; background: var(--app-bg); border: 1px solid var(--app-border); border-radius: 10px; overflow: hidden; color: var(--app-text);
+         box-shadow: 0 12px 32px rgba(20,20,19,.20); display: flex; flex-direction: column; }
+  .win__title { height: 30px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 12px; font-size: 12px; color: var(--app-text2); border-bottom: 1px solid var(--app-border-faint); }
+  .win__title .app { width: 14px; height: 14px; border-radius: 4px; background: var(--app-accent); }
+  .win__title .sp { flex: 1; }
+  .win__title .btns { letter-spacing: 12px; color: var(--app-text3); }
+  .win__body { flex: 1; display: flex; min-height: 0; }
+  .pane { flex: 1; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--app-border-faint); }
+  .pane:last-child { border-right: 0; }
+  .pane.is-src-c { flex: none; width: 400px; background: #fcfbf8; }
+  .pane__path { height: 34px; flex: none; display: flex; align-items: center; gap: 6px; margin: 6px 10px 2px; padding: 0 10px; border: 1px solid var(--app-border-faint); border-radius: 7px; background: var(--app-surface); font-size: 13px; color: var(--app-text2); white-space: nowrap; overflow: hidden; }
+  .pane.is-active .pane__path { border-color: #b8b4aa; color: var(--app-text); }
+  .pane__path .lbl { font-size: 11px; color: #fff; background: var(--app-accent); border-radius: 4px; padding: 1px 6px; }
+  .pane__path .sep { color: #a19f97; }
+  .caret { display: inline-block; width: 1.5px; height: 16px; background: var(--app-text); vertical-align: -3px; margin-left: 1px; }
+  .filter { height: 32px; flex: none; margin: 4px 10px 2px; padding: 0 10px; display: flex; align-items: center; gap: 8px; border-radius: 7px; background: #fff; border: 1.5px solid var(--app-accent); font-size: 14px; }
+  .filter small { margin-left: auto; font-size: 12px; color: var(--app-text3); }
+  .cols { height: 24px; flex: none; display: flex; align-items: center; padding: 0 14px 0 44px; font-size: 12px; color: var(--app-text3); border-bottom: 1px solid var(--app-border-faint); }
+  .cols span:first-child { flex: 1; }
+  .cols span { white-space: nowrap; }
+  .cols .on { color: var(--app-text); font-weight: 700; }
+  .cols .d { width: 96px; text-align: right; }
+  .rows { flex: 1; overflow: hidden; padding: 2px 0; }
+  .row { height: 28px; display: flex; align-items: center; gap: 10px; padding: 0 14px; position: relative; font-size: 13px; }
+  .row .n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .n .m { font-weight: 700; color: var(--app-accent-text); }
+  .row .d { width: 96px; text-align: right; color: var(--app-text3); font-size: 12px; white-space: nowrap; }
+  .row.is-sel { background: var(--app-muted); }
+  .row.is-sel::before { content: ""; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--app-accent); }
+  .row.is-new { animation: newrow 1.6s ease-out; }
+  @keyframes newrow { 0% { background: #f6d9cc; } 100% { background: var(--app-muted); } }
+  .ic { width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; font-size: 9px; font-weight: 700; color: #fff; flex: none; }
+  .ic.fd { background: #e8c468; color: #6b5313; }
+  .ic.xl { background: #1d7044; }
+  .ic.pp { background: #c4552f; }
+  .ic.pdf { background: #b3261e; font-size: 7px; }
+  .ic.img { background: #6a9bcc; }
+  .ic.doc { background: #2b5797; }
+  .ic.zip { background: #8d8b84; }
+  .status { height: 26px; flex: none; background: var(--app-subtle); display: flex; align-items: center; padding: 0 14px; font-size: 12px; color: var(--app-text3); white-space: nowrap; overflow: hidden; gap: 12px; }
+  .status b { color: var(--app-text2); font-weight: 500; }
+  .status.done { color: #2e6b3a; }
+  /* Hikidashiの窓(簡略) */
+  .hk { position: absolute; left: 200px; top: 40px; width: 600px; background: var(--app-bg); border: 1px solid var(--app-border); border-radius: 10px; overflow: hidden; box-shadow: 0 12px 32px rgba(20,20,19,.22); color: var(--app-text); }
+  .hk__in { height: 52px; display: flex; align-items: center; padding: 0 18px; font-size: 19px; border-bottom: 1px solid var(--app-border-faint); }
+  .hk__row { height: 48px; display: flex; align-items: center; gap: 12px; padding: 0 18px; background: var(--app-muted); position: relative; }
+  .hk__row::before { content: ""; position: absolute; left: 6px; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: var(--app-accent); }
+  .hk__row .ic { width: 26px; height: 26px; }
+  .hk__row b { display: block; font-size: 15px; font-weight: 400; }
+  .hk__row small { display: block; font-size: 12px; color: var(--app-text3); }
+  .hk__st { height: 28px; background: var(--app-subtle); display: flex; align-items: center; padding: 0 18px; font-size: 12px; color: var(--app-text3); }
+  /* 操作の説明(案によって違うもの) */
+  .how { position: absolute; left: 0; top: 452px; max-width: 760px; padding: 8px 12px; border-radius: 8px; background: #fffaf2; border: 1px solid #e3c9a8; font-size: 13px; color: #4a3a22; box-shadow: 0 4px 12px rgba(0,0,0,.08); }
+  .how b { color: #8a4b1e; }
+  .mk-keycap { left: auto; bottom: auto; right: 24px; top: 18px; transform: none; }
+  /* ページ */
+  .mk-decided { margin: 24px 0 8px; }
+  .mk-decided h2 { font-size: 17px; margin: 0 0 6px; }
+  .mk-decided ul { margin: 0; padding-left: 1.3em; color: var(--pg-text2); font-size: 14px; }
+  .pocket { flex: none; width: 300px; display: flex; flex-direction: column; background: #fcfbf8; border-left: 1px solid var(--app-border-faint); }
+  .pocket__head { height: 34px; flex: none; display: flex; align-items: center; gap: 8px; margin: 6px 10px 2px; font-size: 13px; color: var(--app-text); font-weight: 700; }
+  .pocket__head .cnt { font-size: 11px; color: #fff; background: var(--app-accent); border-radius: 9px; padding: 1px 8px; font-weight: 500; }
+  .pocket .row small { display: block; font-size: 11px; color: var(--app-text3); }
+  .pocket .row { height: 40px; }
+  .pocket .empty { padding: 10px 14px; font-size: 12px; color: var(--app-text3); }
+  .win.is-back { opacity: .92; box-shadow: 0 6px 18px rgba(20,20,19,.14); }
+  /* hikidashiの操作の一覧(簡略) */
+  .hk__acts { border-top: 1px solid var(--app-border-faint); padding: 4px 0; }
+  .hk__act { height: 34px; display: flex; align-items: center; padding: 0 18px 0 56px; font-size: 14px; position: relative; }
+  .hk__act.is-sel { background: var(--app-muted); }
+  .hk__act.is-sel::before { content: ""; position: absolute; left: 44px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--app-accent); }
+  .hk__row.is-pick { background: transparent; }
+  .hk__row.is-pick::before { display: none; }
+  /* 知らせ(画面の右下) */
+  .toast { position: absolute; right: 16px; bottom: 52px; width: 330px; padding: 10px 14px; border-radius: 10px; background: var(--app-bg); border: 1px solid var(--app-border); box-shadow: 0 10px 28px rgba(20,20,19,.22); font-size: 13px; color: var(--app-text); }
+  .toast b { display: block; margin-bottom: 2px; }
+  .toast small { color: var(--app-text3); font-size: 12px; }
+</style>
+</head>
+<body>
+<main class="mk-page">
+  <header class="mk-head">
+    <h1>棚(Tana)のポケット</h1>
+    <p>ポケットについて, 決まっていない2つを比べます. 1つ目は, 棚の窓が1つも開いていないときに, hikidashiからポケットへ入れたらどうなるか(場面1〜3). 2つ目は, 棚の窓が2つあるとき, ポケットが棚全体で1つか, 窓ごとか(場面4〜6). 軸の欄でA/B/Cを押すと, その場面の画面が描き変わります. ファイル名と場所は架空です.</p>
+  </header>
+  <div id="mock"></div>
+  <section class="mk-decided">
+    <h2>決まっていること(このモックの前提)</h2>
+    <ul>
+      <li>ポケットは窓の右の欄. 貼ったあとも中身は残り, 自分で空にする(F16).</li>
+      <li>棚の窓をすべて閉じると, ポケットは空になる(F17).</li>
+      <li>hikidashiの検索結果からポケットへ入れられる(F18). 画面のhikidashiの操作の一覧は簡略にしたもの.</li>
+      <li>場面4〜6は, hikidashiでフォルダーを開くと棚の新しい窓が開く場合. 今の窓で開くか, 新しい窓で開くかは決めていない.</li>
+      <li>キーの割り当て(<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>など)は仮.</li>
+    </ul>
+  </section>
+</main>
+
+<script src="mock-kit.js"></script>
+<script>
+(() => {
+  const { parts, esc } = Mock;
+
+  const groups = [
+    { key: "nowin", title: "1. 棚の窓がないときに, hikidashiから入れたら", scenes: [1, 2], options: [
+      { value: "a", label: "A 棚の窓が開く", note: "入れたファイルのあるフォルダーで棚の窓が開き, 右の欄にポケットが出る. 入れたことを目で確かめられる. 窓が1つ増える." },
+      { value: "b", label: "B ポケットだけの小さな窓", note: "画面の右下に, ポケットだけの小さな窓が出る. 場所をとらない. 棚の窓とは別の形の窓が1つ増える." },
+      { value: "c", label: "C 知らせだけ", note: "窓は開かず, 右下に「入れました」と数秒出る. 邪魔にならない. 何が入っているかは, 棚の窓を開くまで見えない. 窓がないので, いつ空になるか(F17)が分かりにくい." },
+    ] },
+    { key: "share", title: "2. 棚の窓が2つあるとき", scenes: [4, 5], options: [
+      { value: "a", label: "A 棚全体で1つ", note: "どの窓にも同じポケットが出る. 新しく開いた置き場所の窓で, そのまま貼れる. 最後の窓を閉じると空になる." },
+      { value: "b", label: "B 窓ごとに別", note: "集めた窓にだけポケットがある. 新しく開いた窓のポケットは空なので, 集めた窓に戻り, その窓で置き場所へ移ってから貼る." },
+    ] },
+  ];
+
+  const F = (n, t, d) => ({ n, t, d });
+  const DIR = {
+    dl:     { name: "ダウンロード", path: ["ダウンロード"], rows: [F("IMG_0415.jpg", "img", "12/07 11:02"), F("setup_tool.zip", "zip", "11/28 19:44"), F("見積_ALPHA社_v3.xlsx", "xl", "12/06 17:12")] },
+    shiyou: { name: "仕様書", path: ["Box", "ProjectA", "仕様書"], rows: [F("回路図_rev1.pdf", "pdf", "11/20 10:00"), F("回路図_rev2.pdf", "pdf", "12/01 13:20"), F("仕様書_v5.docx", "doc", "11/28 17:45"), F("部品表_BETA.xlsx", "xl", "11/21 14:30")] },
+    hou:    { name: "報告_12月", path: ["Box", "ProjectA", "報告_12月"], rows: [F("参考", "fd", "12/02 09:00"), F("報告資料_12月.pptx", "pp", "12/07 12:10")] },
+  };
+  const P = {
+    mitsu: { from: "dl", f: DIR.dl.rows[2] }, kairo: { from: "shiyou", f: DIR.shiyou.rows[1] },
+    buhin: { from: "shiyou", f: DIR.shiyou.rows[3] },
+  };
+  const ICON = { fd: "", xl: "X", pp: "P", pdf: "PDF", img: "▲", doc: "W", zip: "Z" };
+
+  const initial = () => ({ step: 0, hk: "", wins: [], pocket: [], toast: "", key: "", pasted: false });
+  // wins: [{ dir, pocket: [...] | null(全体のポケットを出す), back }]
+  const steps = [
+    { caption: "<strong>棚の窓は1つも開いていない. hikidashiで見積を探し, 操作の一覧から「棚のポケットへ入れる」を選ぶ.</strong>",
+      apply(S) { S.step = 0; S.hk = "mitsu"; S.key = "mitsu  →"; } },
+    { caption: "<strong>1件目がポケットに入る.</strong> 入ったことがどう見えるかが, 案で違う.",
+      apply(S, c) { S.step = 1; S.hk = ""; S.pocket = ["mitsu"]; S.key = "Enter";
+        if (c.nowin === "a") S.wins = [{ dir: "dl", sel: P.mitsu.f.n }]; else if (c.nowin === "c") S.toast = "mitsu"; } },
+    { caption: "<strong>続けて, hikidashiで回路図を探して入れる.</strong> 2件目.",
+      apply(S, c) { S.step = 2; S.pocket = ["mitsu", "kairo"]; S.key = "kairo  →  Enter"; if (c.nowin === "c") S.toast = "kairo"; } },
+    { caption: "<strong>別の日の作業: 棚の窓(仕様書)で, 2件をポケットに集めた.</strong>",
+      apply(S) { Object.assign(S, { step: 3, hk: "", toast: "", pocket: ["kairo", "buhin"], wins: [{ dir: "shiyou", sel: P.buhin.f.n }], key: "Ctrl+Shift+C" }); } },
+    { caption: "<strong>hikidashiで置き場所(報告_12月)を開くと, 棚の新しい窓が開く.</strong>",
+      apply(S, c) { S.step = 4; S.key = "hou  Enter";
+        S.wins = [{ dir: "shiyou", sel: P.buhin.f.n, back: true, own: c.share === "b" ? ["kairo", "buhin"] : null }, { dir: "hou", own: c.share === "b" ? [] : null }]; } },
+    { caption: "<strong>報告_12月に2件を貼る.</strong>",
+      apply(S, c) { S.step = 5; S.pasted = true;
+        if (c.share === "a") { S.key = "Ctrl+Shift+V"; S.wins = [{ dir: "shiyou", sel: P.buhin.f.n, back: true }, { dir: "hou", status: "ポケットから2件をコピーしました" }]; }
+        else { S.key = "Alt+Tab → hou → Ctrl+Shift+V"; S.wins = [{ dir: "hou", back: true, own: [] }, { dir: "hou", own: ["kairo", "buhin"], status: "ポケットから2件をコピーしました", x: 360 }]; } } },
+  ];
+
+  const crumbs = (a) => a.map(esc).join(` <span class="sep">›</span> `);
+  function rowsHtml(rows, sel, newNames) {
+    return rows.slice().sort((x, y) => (x.t === "fd") !== (y.t === "fd") ? (x.t === "fd" ? -1 : 1) : x.n.localeCompare(y.n, "ja"))
+      .map((f) => `<div class="row${f.n === sel ? " is-sel" : ""}${newNames.includes(f.n) ? " is-new" : ""}"><span class="ic ${f.t}">${ICON[f.t]}</span><span class="n">${esc(f.n)}</span><span class="d">${f.d}</span></div>`).join("");
+  }
+  const pocketHtml = (items, flashKey) => `<div class="pocket"><div class="pocket__head">ポケット <span class="cnt">${items.length}件</span></div><div class="rows">` +
+    (items.length ? items.map((k) => `<div class="row${flashKey === k ? " is-new" : ""}"><span class="ic ${P[k].f.t}">${ICON[P[k].f.t]}</span><span class="n">${esc(P[k].f.n)}<small>${esc(DIR[P[k].from].name)}から</small></span></div>`).join("") : `<div class="empty">空</div>`) +
+    `</div><div class="status"><b>Ctrl+Shift+V</b> ここへ貼る · <b>Del</b> 外す</div></div>`;
+
+  function render(S, c, ctx) {
+    const flashKey = ctx.flash.added || "";
+    let html = "";
+    S.wins.forEach((w, i) => {
+      let rows = DIR[w.dir].rows;
+      const pasted = S.pasted && w.dir === "hou" && w.status;
+      if (pasted) rows = rows.concat([P.kairo.f, P.buhin.f]);
+      const items = w.own || S.pocket;
+      const x = w.x != null ? w.x : (i === 0 ? 0 : 300), y = i === 0 ? 0 : 36, h = i === 0 ? 440 : 410;
+      html += `<div class="win${w.back ? " is-back" : ""}" style="left:${x}px;top:${y}px;width:600px;height:${h}px">` +
+        `<div class="win__title"><span class="app"></span>${esc(DIR[w.dir].name)}<span class="sp"></span><span class="btns">— □ ×</span></div>` +
+        `<div class="win__body"><div class="pane${w.back ? "" : " is-active"}"><div class="pane__path">${crumbs(DIR[w.dir].path)}</div>` +
+        `<div class="cols"><span class="on">名前 ▲</span><span class="d">更新日時</span></div><div class="rows">${rowsHtml(rows, w.sel, pasted && ctx.flash.pasted ? [P.kairo.f.n, P.buhin.f.n] : [])}</div></div>` +
+        `${pocketHtml(items, flashKey)}</div><div class="status${w.status ? " done" : ""}">${w.status || "<b>Space</b> 中身 · <b>Enter</b> 開く · <b>Ctrl+Shift+C</b> ポケットへ"}</div></div>`;
+    });
+    // B: ポケットだけの小さな窓
+    if (c.nowin === "b" && S.step >= 1 && S.step <= 2) {
+      html += `<div class="win" style="left:620px;top:150px;width:330px;height:240px"><div class="win__title"><span class="app"></span>棚のポケット<span class="sp"></span><span class="btns">— ×</span></div>` +
+        `<div class="win__body">${pocketHtml(S.pocket, flashKey).replace('class="pocket"', 'class="pocket" style="width:100%;border-left:0"')}</div></div>`;
+    }
+    const how = {
+      1: { nowin: { a: "<b>A:</b> 見積のあるダウンロードで棚の窓が開き, 右の欄に1件が出る.", b: "<b>B:</b> 右下にポケットだけの小さな窓が出る. 棚の窓は開かない.", c: "<b>C:</b> 窓は開かない. 右下に数秒だけ知らせが出る." } },
+      2: { nowin: { a: "<b>A:</b> 開いている棚の窓のポケットに足される. 窓はダウンロードのまま.", b: "<b>B:</b> 小さな窓のポケットに足される.", c: "<b>C:</b> また知らせだけ. ポケットに何件あるかは, 知らせの数でしか分からない." } },
+      4: { share: { a: "<b>A:</b> 新しい窓(報告_12月)にも, 同じ2件のポケットが出る.", b: "<b>B:</b> 新しい窓のポケットは空. 2件は後ろの仕様書の窓にある." } },
+      5: { share: { a: "<b>A:</b> 新しい窓で<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>. 後ろの仕様書の窓は, 要らなければ閉じる.", b: "<b>B:</b> 仕様書の窓へ<kbd>Alt</kbd>+<kbd>Tab</kbd>で戻り, その窓で報告_12月へ移ってから貼る. 先に開いた報告_12月の窓は無駄になる." } },
+    }[S.step];
+    let howHtml = "";
+    if (how) { const k = Object.keys(how)[0]; howHtml = `<div class="how">${how[k][c[k]]}</div>`; }
+    let hk = "";
+    if (S.hk === "mitsu") hk = `<div class="hk"><div class="hk__in">mitsu<span class="caret" style="height:22px;vertical-align:-4px"></span></div>` +
+      `<div class="hk__row is-pick"><span class="ic xl">X</span><span><b>見積_ALPHA社_v3.xlsx</b><small>ダウンロード</small></span></div>` +
+      `<div class="hk__acts"><div class="hk__act">開く</div><div class="hk__act">フォルダーを開く</div><div class="hk__act">パスをコピー</div><div class="hk__act is-sel">棚のポケットへ入れる</div></div>` +
+      `<div class="hk__st">Enter 実行 · ← 戻る</div></div>`;
+    const toast = c.nowin === "c" && S.toast ? `<div class="toast${ctx.flash.added ? " is-new" : ""}"><b>棚のポケットに入れました(${S.pocket.length}件)</b><small>${esc(P[S.toast].f.n)}</small></div>` : "";
+
+    ctx.layer("desk").innerHTML = `<div class="desk"></div><div class="bar"><i></i><i></i>${S.wins.length || (c.nowin === "b" && S.step >= 1 && S.step <= 2) ? `<i class="me${S.wins.length > 1 ? " two" : ""}"></i>` : ""}<i></i></div><div class="clock">13:05</div>`;
+    ctx.layer("app").innerHTML = `<div class="wins">${html}${howHtml}</div>${hk}${toast}`;
+    ctx.layer("over").innerHTML = parts.keycap(S.key);
+  }
+
+  Mock.page({
+    id: "tana-pocket", title: "棚(Tana)のポケット", root: document.getElementById("mock"), W: 1000, H: 600, groups, steps, initial, render,
+    diff: (a, b) => ({ added: b.pocket.length > a.pocket.length && b.step <= 2 ? b.pocket[b.pocket.length - 1] : "", pasted: b.pasted && !a.pasted }),
+    focus: (S, c, stage) => S.step <= 2 ? null : stage.querySelector(".wins"),
+  });
+})();
+</script>
+</body>
+</html>
