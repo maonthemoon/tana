@@ -5,7 +5,8 @@
 - `設計.md`: 何を作るか, 窓と操作, 確かめていないこと.
 - `決定事項.md`: 決めたこと(F1〜).
 - `渡しの構想メモ.md`: ユーザーが別に壁打ちした元の構想(渡し). 一部は`設計.md`で置き換わった(例: 2面の窓は「必要なときだけ」にした).
-- `mock-src/`: 窓の形のモック. artifactは https://claude.ai/artifact/2kVhbukWWGj7Tpe7JG3teZ (slug `0e2bcecb-8d85-408c-9f75-b7f29d0b038e`).
+- `mock-src/index.html`: 窓の形のモック. artifactは https://claude.ai/artifact/2kVhbukWWGj7Tpe7JG3teZ (slug `0e2bcecb-8d85-408c-9f75-b7f29d0b038e`).
+- `mock-src/collect.html`: 集める, 送るのモック(回答待ち). artifactは https://claude.ai/artifact/5Q57KTRhhcVmfQ15vJY8Mk (slug `239d318d-db2a-4b13-a2cf-d91d24922fb7`).
 
 ## 今の状態と次にやること
 
@@ -16,4 +17,5 @@
 
 ## 回答待ち
 
-- 渡しの操作(集める, 転送先を固定して送る)の窓とキー. `渡しの構想メモ.md`の13章の項目のうち, まだ決めていないもの.
+- `mock-src/collect.html`の回答: 1. 複数の場所から集める(A 取り込みを繰り返す / B ポケットに集めてから貼る), 2. 別の場所へ送る(A 作らない / B 送り先を打って送る).
+- そのあと: キーの割り当て, 同じ名前のファイルがあるときの扱い.
