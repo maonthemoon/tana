@@ -56,7 +56,7 @@ rustyfiles(https://github.com/gelenmedya/rustyfiles)は, Rustで書かれたWind
 - 自前のエンジン(`rf-win/src/fastcopy.rs`, 2047行). `CopyFile2`を複数のスレッドで呼び, 同時に扱う数はディスクの種類(HDD 1, ネットワーク 2, SSD 4〜16)で決める. 同じボリュームの中の移動は名前の付け替えだけ.
 - 同じ名前のファイルは, 先に全部を数えてから, まとめて1回聞く. 答えは「置き換える, 飛ばす, 両方残す(`名前 (2).拡張子`), 別の名前」. 置き換えは一時ファイルにコピーしてから差し替えるので, 途中で失敗しても元のファイルは消えない.
 - 移動は, コピーしたあと確かめ(最低でもサイズと更新日時), 確かめられたファイルだけ元を消す. コピー元とコピー先が同じ実体なら何もしない.
-- 棚では, 初めはWindowsのファイル操作の部品(`IFileOperation`. rustyfilesの`rf-win/src/fileops.rs`がそのまま使える)にする案と, `fastcopy.rs`を写す案がある. `fastcopy.rs`は依存するファイル(`journal.rs`, `fastdelete.rs`, `drives.rs`など)も一緒に写す必要がある. 決めていない.
+- 棚では, 初めはWindowsのファイル操作の部品(`IFileOperation`. rustyfilesの`rf-win/src/fileops.rs`がそのまま使える)にする案と, `fastcopy.rs`を写す案がある. `fastcopy.rs`は依存するファイル(`journal.rs`, `fastdelete.rs`, `drives.rs`など)も一緒に写す必要がある. `fastcopy.rs`を写すと決めた(F50).
 - 使用中で消せないとき, 使っているプログラムを示す仕組み(Restart Manager. `rf-win/src/lockers.rs`)は写す.
 - 速いごみ箱(`rf-win/src/fastrecycle.rs`)は, Windowsが文書にしていない形式を直接書くので, 棚では使わない.
 - 元に戻す(`rf-app/src/undo.rs`)は, 置き換えたコピーを元に戻しても上書きされたファイルが戻らない欠点がある. 棚で作るなら避ける.
@@ -99,5 +99,5 @@ rustyfiles(https://github.com/gelenmedya/rustyfiles)は, Rustで書かれたWind
 ## 棚の決定への影響
 
 - F36(オフラインで固まらない)の作り方は, `netprobe.rs`と`within`で具体的になった. `設計.md`の「オフラインで固まらないために」の案はこれに置き換えられる.
-- コピーのエンジン(Windowsの部品か, `fastcopy.rs`を写すか)は, まだ決めていない.
+- コピーのエンジンは`fastcopy.rs`を写す(F50).
 - 写すと新しく要るクレート(`notify`, `zip`, `roxmltree`など)は, 足す前にユーザーに確認する.
