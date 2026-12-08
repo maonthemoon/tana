@@ -21,6 +21,7 @@ Windows向けの軽いファイルマネージャー. hikidashi(`maonthemoon/hik
 | `mock-src/pocket.html` | ポケット(F20, F21). https://claude.ai/artifact/DarpukgFY5Jkz8Pd2i8JeZ (slug `65e7ea2a-6a21-4d81-bf42-3aff2aeb192e`) |
 | `mock-src/keys.html` | キー(F24〜F27). https://claude.ai/artifact/RJh4nbxCheV7bkQv1NdV8r (slug `c4d3a9bc-b977-448a-b6b5-94dc4b141567`) |
 | `mock-src/twopane.html` | 左右の欄と矢印. https://claude.ai/artifact/SNq3te3F9N4K7w8jU2YVa5 (slug `cd80b28a-df12-49e7-aa59-c35de5e4a936`) |
+| `mock-src/copy.html` | コピーとポケット(進み具合, 同じ名前, ポケットの細部, 元に戻す). https://claude.ai/artifact/PEMfmwWPGoGE2xXktaS4WL (slug `b40674fb-a5ab-42c0-9840-5e74b19dfea9`) |
 | `mock-src/modes.html` | モードとFavorites(F37, F38). https://claude.ai/artifact/NX2YjiWBnWa9FGUWNbJWMJ (slug `ae412dae-7c72-4d6f-9a40-156a02dc2455`) |
 
 ## 決め方(hikidashi, wakudoriと同じ)
