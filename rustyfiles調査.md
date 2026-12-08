@@ -26,7 +26,7 @@ rustyfiles(https://github.com/gelenmedya/rustyfiles)は, Rustで書かれたWind
 ### クラウドのファイル(Box Drive)
 
 - オンライン専用のファイルは, 一覧を取るときに一緒に返る属性(`OFFLINE` 0x1000, `RECALL_ON_OPEN` 0x40000, `RECALL_ON_DATA_ACCESS` 0x400000)で見分ける. 見分けたファイルには, 縮小画像, プレビュー, プロパティの読み込みを一切しない(`rf-core/src/entry.rs` 12-15, `rf-app/src/preview.rs`). 棚の簡易な中身(Space)も, これに当たれば読まずに「オンライン専用」と出す. ただし, rustyfilesのDirectLook(Spaceの窓)は読んでしまう(先頭16KBを読むのでダウンロードが始まる).
-- 同期するフォルダー(Box, OneDriveなど)の一覧は, レジストリの`SyncRootManager`から読む(`rf-win/src/syncroots.rs`. テストにBoxの例がある). 棚では, Boxのフォルダーかどうかを見分け, 一覧をBox Driveの索引から出すかを決めるのに使える.
+- 同期するフォルダー(Box, OneDriveなど)の一覧は, レジストリの`SyncRootManager`から読む(`rf-win/src/syncroots.rs`. テストにBoxの例がある). 棚では使わない. Boxの見分け方はhikidashi v0.2と同じにする(F52).
 - Box Driveの索引(`sync.db`)を読む仕組みはない. 棚の独自の部分.
 - 未確認: Box Driveのオンライン専用のファイルに, 上の属性が付くか. 会社PCで確かめる.
 
