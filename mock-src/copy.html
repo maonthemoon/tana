@@ -116,6 +116,7 @@
       <li>右の窓はフォルダーとポケットのタブで切り替える. <kbd>Ctrl</kbd>+<kbd>P</kbd>はどの画面でもその場でポケットに入れる(F37).</li>
       <li>ポケットは場所を覚えるだけでコピーしない. 貼ったあとも中身は残る(F16, F30).</li>
       <li>コピーと移動はrustyfilesの作りを写し, 進み具合と同じ名前のときの画面は棚で作る(F50). コピー中も窓は固まらない.</li>
+      <li>このモックで決めたこと(2026-12-09. F54〜F62): 進み具合=B 右下の知らせ, 同じ名前=B まとめて1回, フォルダー=A 入れられる, タブ=C フォルダー名, 移動したあと=B 残す, 消えたとき=A 薄くして残す, 空にする=C <kbd>Ctrl</kbd>+<kbd>A</kbd>→<kbd>Del</kbd>とClearのボタンの両方, 元に戻す=C 何回でも, <kbd>Shift</kbd>+<kbd>Del</kbd>=A ごみ箱へ.</li>
       <li>画面の表記は英語(F39). 色, 大きさ, 文言は仮.</li>
     </ul>
   </section>
@@ -276,7 +277,7 @@
   }
 
   Mock.page({
-    id: "tana-copy", title: "棚(Tana)のコピーとポケット", root: document.getElementById("mock"), W: 1000, H: 600, groups, steps, initial, render,
+    id: "tana-copy", defaults: { prog: "b", dup: "b", pfold: "a", tab: "c", pmove: "b", pgone: "a", pclear: "c", undo: "c", sdel: "a" }, title: "棚(Tana)のコピーとポケット", root: document.getElementById("mock"), W: 1000, H: 600, groups, steps, initial, render,
     diff: (a, b) => ({ pk: b.pocket.length > a.pocket.length }),
     focus: (S, c, stage) => stage.querySelector(".wins"),
   });
