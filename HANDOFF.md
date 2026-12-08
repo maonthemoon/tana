@@ -4,6 +4,7 @@
 
 - `設計.md`: 何を作るか, 窓と操作, 確かめていないこと.
 - `決定事項.md`: 決めたこと(F1〜).
+- `rustyfiles調査.md`: Rust製のファイルマネージャーrustyfiles(MIT)のうち, 棚で写せる, 真似できる部分.
 - `渡しの構想メモ.md`: ユーザーが別に壁打ちした元の構想(渡し). 一部は`設計.md`で置き換わった(例: 2面の窓は「必要なときだけ」にした).
 - `mock-src/index.html`: 窓の形のモック. artifactは https://claude.ai/artifact/2kVhbukWWGj7Tpe7JG3teZ (slug `0e2bcecb-8d85-408c-9f75-b7f29d0b038e`).
 - `mock-src/collect.html`: 集める, 送るのモック(F14, F15). artifactは https://claude.ai/artifact/5Q57KTRhhcVmfQ15vJY8Mk (slug `239d318d-db2a-4b13-a2cf-d91d24922fb7`).
@@ -15,9 +16,10 @@
 ## 今の状態と次にやること
 
 - 名前は棚(Tana)に決めた(F11).
-- 設計の壁打ちの続き(F28〜F43. 渡しモードとポケットモード, クイックアクセス, オフライン). 次は右クリックのメニュー. そのあと, 会社PCで一覧を読む速さを測る小さなexe(実装の前の確認).
+- 設計の壁打ちの続き(F28〜F44. 渡しモードとポケットモード, クイックアクセス, オフライン). 右クリックは必要な項目だけ(F44). rustyfilesを調べた(`rustyfiles調査.md`). そのあと, 会社PCで一覧を読む速さを測る小さなexe(実装の前の確認).
 - 実装はhikidashi v1の決まっていることを作り終えてから(F9).
 
 ## 回答待ち
 
-- 右クリックのメニュー: Windowsのメニュー(シェル拡張が棚の中で動き, 遅いことがある)をそのまま出すか, 棚の小さなメニューに「Windowsのメニュー」の項目を置くか.
+- コピーのエンジン: Windowsの部品(`IFileOperation`)か, rustyfilesの`fastcopy.rs`を写すか.
+- rustyfilesから写すときに新しく要るクレート(`notify`, `zip`, `roxmltree`など)を足してよいか.
