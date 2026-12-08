@@ -23,6 +23,28 @@ Windows向けの軽いファイルマネージャー. hikidashi(`maonthemoon/hik
 | `mock-src/twopane.html` | 左右の欄と矢印. https://claude.ai/artifact/SNq3te3F9N4K7w8jU2YVa5 (slug `cd80b28a-df12-49e7-aa59-c35de5e4a936`) |
 | `mock-src/modes.html` | モードとFavorites(F37, F38). https://claude.ai/artifact/NX2YjiWBnWa9FGUWNbJWMJ (slug `ae412dae-7c72-4d6f-9a40-156a02dc2455`) |
 
+## 決め方(hikidashi, wakudoriと同じ)
+
+- 仕様を確かめるときは, 機能の名前ではなく「何を押すと何が起きるか」の具体例で聞く.
+- 案を出して返事を待っている間に, ユーザーが事情を補足しても了承とは取らない. 補足に合わせて案を出し直し, また返事を待つ. 実装は「進めて」などの返事をもらってから始める(hikidashiで, 返事の前に実装してリリースまで進め, 方針が変わって作り直したことがある. hikidashiのK114, K115).
+- セッションの終わりに, `会話の記録.md`の「セッションの記録」に1行足す(日付, 決めた番号, 何をしたか).
+- 済んだ経緯が`HANDOFF.md`にたまったら, `HISTORY.md`に移す.
+
+## 実装を始めたら(予定. hikidashiと同じ)
+
+実装はF9のとおりhikidashi v1の後. 始めるときに, ここをビルドとテストの手順に書き直す.
+
+- 開発はRaspberry Pi(Linux)で行い, Windowsでの動作確認は会社PCで行う. こちらではWindowsでの動作確認ができない.
+- 本体はRust + Win32. Raspberry Piで`x86_64-pc-windows-gnu`向けにクロスコンパイルする. 画面はGPUで描く仕組みを使わず, 入力欄(パスの欄, 絞り込みの欄, 名前の変更)はWindows標準のテキストボックスにする(日本語入力のため).
+- 画面とOSに頼らない部分(並べ替え, 絞り込みの照合, パスの解釈, ポケットの中身の管理, 同じ名前のときの名前の付け方など)は, Windowsに依存しない別のクレートに分け, Raspberry Piの`cargo test`で確かめる.
+- 依存を変えたら`THIRD-PARTY-NOTICES.txt`を作り直す(hikidashiの`tools/make-notices.py`と同じ形).
+- 画面のデザインはhikidashi, wakudoriと同じ`anthropic-html`のライトテーマ. hikidashiの`crates/app`(Rust)とwakudori(C#)のコードは, 考え方や色の値を流用してよい(同じ作者, MIT).
+- 実装は, 2つ以上の作業に分かれる大きさならcodex-loopを使うかを一言で提案する(モックと選んだ案を計画に入れる). 小さな直しは自分で行う.
+- キーや画面の動きを変えたら, Actionsのe2e(スキル`windows-e2e`)に確認を足す. e2eで確かめたことと, 実機でしか確かめられないこと(会社PCの本物のフォルダー, Box, ネットワークドライブ, 速さ, 日本語入力, TeamsとOutlookへのドラッグ, 会社PCの制限)は分けて報告する.
+- 実機での確認は, e2eが通ってから会社PCで行う. 渡すたびに確認のページを作り, 実機でしか分からないことだけを入れる(テストとe2eで確かめたことは初めに1行でまとめる). 一度OKになった項目は入れない.
+- リリースの初めに, 前のリリースからの変更点がREADMEとマニュアルに書かれているかを確かめ, なければ書く.
+- まだ決めていないこと(`HANDOFF.md`の回答待ち): 配るexeの置き場所と, 作業ブランチ, e2eを回すリポジトリ(hikidashi, wakudoriは公開と非公開のリポジトリに分け, 作業ブランチ`wip/<内容>`とe2eは非公開の側に置いている).
+
 ## hikidashiとの関係
 
 - hikidashiの`hikidashi-core`をライブラリとして読み込む. 読み込み方は`決定事項.md`のF45. Raspberry Piでは, hikidashiを`~/project/work/hikidashi`にcloneしておく.
