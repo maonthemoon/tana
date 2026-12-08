@@ -6,6 +6,7 @@ Windows向けの軽いファイルマネージャー. hikidashi(`maonthemoon/hik
 
 - セッションを始めたら, まず`HANDOFF.md`を読む. `HANDOFF.md`には, 今の状態, 次にやること, 回答待ちだけを書く.
 - 決めたことは`決定事項.md`の表に1行足す(`F`の番号. hikidashiの`K`, `X`とは別). 前の決定を置き換えたら, 古い行に置き換えた番号を書く. 窓や操作が変わったら`設計.md`も直す.
+- ユーザーは言葉だけの質問では判断できないことがある. 画面や操作に関わることは, モックか画像を見せてから聞く.
 - 画面や操作を決めるときは, スキル`ui-mock`でモックを作り, 案を選んでもらってから決める. 元は`mock-src/`に置き, artifactは非公開で出す. 選んだ案とモックのリンクは決定事項に書き, 下の表に足す.
 
 | ファイル | 中身 |
@@ -13,6 +14,7 @@ Windows向けの軽いファイルマネージャー. hikidashi(`maonthemoon/hik
 | `設計.md` | 何を作るか, 窓と操作, 確かめていないこと |
 | `決定事項.md` | 決めたこと(F1〜) |
 | `rustyfiles調査.md` | Rust製のファイルマネージャーrustyfiles(MIT)のうち, 棚で写せる, 真似できる部分 |
+| `会話の記録.md` | 設計の壁打ち(hikidashiのセッションで行った分)から棚の部分だけを抜き出したもの. 決定の元になったユーザーの使い方と考え |
 | `渡しの構想メモ.md` | ユーザーが別に壁打ちした元の構想(渡し). 一部は`設計.md`で置き換わった |
 | `mock-src/index.html` | 窓の形. https://claude.ai/artifact/2kVhbukWWGj7Tpe7JG3teZ (slug `0e2bcecb-8d85-408c-9f75-b7f29d0b038e`) |
 | `mock-src/collect.html` | 集める, 送る(F14, F15). https://claude.ai/artifact/5Q57KTRhhcVmfQ15vJY8Mk (slug `239d318d-db2a-4b13-a2cf-d91d24922fb7`) |
