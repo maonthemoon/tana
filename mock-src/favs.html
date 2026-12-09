@@ -143,6 +143,7 @@
       <li>キーボードでは, パスの欄を押すか<kbd>Ctrl</kbd>+<kbd>L</kbd>で欄の下に一覧を出し, 打って絞り込む(F38. 場面3).</li>
       <li>足すのは<kbd>Ctrl</kbd>+<kbd>D</kbd>(F65). 足した順に並べ, <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd>で並べ替える(F66). 外すのは行の×か<kbd>Del</kbd>(F67).</li>
       <li>hikidashiのモードのボタンのような円弧にはしない(ユーザー).</li>
+      <li>このモックで決めたこと(2026-12-09. F70): 出る場所=A 窓の中の左に欄, 選んだあと=A 閉じる, ボタン=A パスの欄の左の☆.</li>
       <li>色, 大きさ, 文言は仮.</li>
     </ul>
   </section>
@@ -209,7 +210,7 @@
   }
 
   Mock.page({
-    id: "tana-favs", title: "棚(Tana)のFavoritesの引き出し", root: document.getElementById("mock"), W: 1000, H: 600, groups, steps, initial, render,
+    id: "tana-favs", defaults: { where: "a", stay: "a", btn: "a" }, title: "棚(Tana)のFavoritesの引き出し", root: document.getElementById("mock"), W: 1000, H: 600, groups, steps, initial, render,
     diff: (a, b) => ({ open: b.open && !a.open }),
     focus: (S, c, stage) => stage.querySelector(".wins"),
   });
