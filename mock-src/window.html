@@ -159,6 +159,7 @@
       <li>案: 新しい窓のキーは<kbd>Ctrl</kbd>+<kbd>N</kbd>(エクスプローラーと同じ. 今のフォルダーを新しい窓で開く).</li>
       <li>案: 設定の画面はhikidashiと同じ形(左に区分, 右に中身, 変えるとすぐ反映, 下に<code>Open config file</code>と<code>Close</code>). 開くのはトレイの右クリックの<code>Settings</code>. 設定ファイルは<code>%APPDATA%\Tana\config.toml</code>(F68).</li>
       <li>案: ダークのテーマはhikidashiと同じく作る(<code>Same as Windows</code> / <code>Light</code> / <code>Dark</code>). 設定の画面の言語もhikidashiと同じく日本語と英語を切り替えられる. 棚の窓は英語(F39).</li>
+      <li>このモックで決めたこと(2026-12-09. F72〜F76): 開くフォルダー=C Favoritesを出す, トレイ=A 前に出す, 新しい窓=B 決まった大きさで中央, 右クリックの項目=B Add…. 上の案(Ctrl+N, 設定の画面の形, テーマ, 言語)もそのまま決めた.</li>
       <li>色, 大きさ, 文言は仮.</li>
     </ul>
   </section>
@@ -263,7 +264,7 @@
   }
 
   Mock.page({
-    id: "tana-window", title: "棚(Tana)の起動と窓, 設定の画面", root: document.getElementById("mock"), W: 1000, H: 600, groups, steps, initial, render,
+    id: "tana-window", defaults: { open: "c", tray: "a", place: "b", rclick: "b" }, title: "棚(Tana)の起動と窓, 設定の画面", root: document.getElementById("mock"), W: 1000, H: 600, groups, steps, initial, render,
     focus: (S, c, stage) => stage.querySelector(".wins"),
   });
 })();
