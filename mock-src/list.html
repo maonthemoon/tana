@@ -156,6 +156,7 @@
       <li>Favoritesは, パスの欄を押すか<kbd>Ctrl</kbd>+<kbd>L</kbd>で欄の下に出る. 打てば絞り込める(F38).</li>
       <li>右クリックのメニューは, 棚の操作と, 選んだWindowsの項目だけを出す. エクスプローラーと同じ全部の項目は出さない(F44).</li>
       <li><kbd>Space</kbd>で簡易な中身を出す. 対象はExcel, PowerPoint, PDF, 画像(F6). オンライン専用のファイルは, 中を読むとダウンロードが始まるので読まない.</li>
+      <li>このモックで決めたこと(2026-12-09. F63〜F69): 列=B 大きさも, 隠しファイル=C <kbd>Ctrl</kbd>+<kbd>H</kbd>, 足す=A <kbd>Ctrl</kbd>+<kbd>D</kbd>, 並び=A 足した順, 外す=B ×(wakudoriと同じ出し方)と<kbd>Del</kbd>, 右クリックの項目=A 設定(設定の画面からも選べる), 中身を出せない=A 理由と次の操作.</li>
       <li>消すのは<kbd>Del</kbd>(ごみ箱へ. F62). 画面の表記は英語(F39). 色, 大きさ, 文言は仮.</li>
     </ul>
   </section>
@@ -314,7 +315,7 @@
   }
 
   Mock.page({
-    id: "tana-list", title: "棚(Tana)の一覧", root: document.getElementById("mock"), W: 1000, H: 600, groups, steps, initial, render,
+    id: "tana-list", defaults: { cols: "b", hid: "c", fadd: "a", ford: "a", fdel: "b", menu: "a", ql: "a" }, title: "棚(Tana)の一覧", root: document.getElementById("mock"), W: 1000, H: 600, groups, steps, initial, render,
     focus: (S, c, stage) => stage.querySelector(".wins"),
   });
 })();
