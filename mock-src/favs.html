@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>棚(Tana)のFavoritesの引き出しのモック</title>
+<meta name="claude:search" content="A clickable mock of a file manager window, used to choose how a favorites list slides out from the left when a button is pressed. Viewers step through scenes and switch A/B/C options for where the list appears, whether it stays open and where the button sits. Light, warm-toned desktop window drawings.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Noto+Serif+JP:wght@700&display=swap">
+<link rel="stylesheet" href="mock-kit.css">
+<style>
+  /* 画面の中: 架空のデスクトップと棚の窓(色はHikidashiのtheme.rsのLIGHT) */
+  .mk-layer--over { z-index: 10; }
+  .desk { position: absolute; inset: 0; background: var(--sc-wall); }
+  .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 40px; background: #f3efe7; border-top: 1px solid #dcd8ce; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .bar i { width: 26px; height: 26px; border-radius: 6px; background: #cfcabf; display: block; }
+  .bar i.me { background: var(--app-accent); }
+  .clock { position: absolute; right: 14px; bottom: 12px; font-size: 12px; color: #5e5d59; }
+  .wins { position: absolute; left: 20px; top: 10px; width: 960px; height: 510px; }
+  .win { position: absolute; background: var(--app-bg); border: 1px solid var(--app-border); border-radius: 10px; overflow: hidden; color: var(--app-text);
+         box-shadow: 0 12px 32px rgba(20,20,19,.20); display: flex; flex-direction: column; }
+  .win__title { height: 30px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 12px; font-size: 12px; color: var(--app-text2); border-bottom: 1px solid var(--app-border-faint); }
+  .win__title .app { width: 14px; height: 14px; border-radius: 4px; background: var(--app-accent); }
+  .win__title .sp { flex: 1; }
+  .win__title .btns { letter-spacing: 12px; color: var(--app-text3); }
+  .win__body { flex: 1; display: flex; min-height: 0; background: var(--app-subtle); }
+  .pane { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--app-bg); position: relative; }
+  .pane__head { height: 26px; flex: none; display: flex; align-items: flex-end; gap: 4px; padding: 4px 10px 0; font-size: 12px; color: var(--app-text3); }
+  .pane__head .sp { flex: 1; }
+  .pane__path { height: 32px; flex: none; display: flex; align-items: center; gap: 6px; margin: 6px 10px 2px; padding: 0 10px; border: 1px solid var(--app-border-faint); border-radius: 7px; background: var(--app-surface); font-size: 13px; color: var(--app-text2); white-space: nowrap; overflow: hidden; }
+  .pane.is-active .pane__path { border-color: #b8b4aa; color: var(--app-text); }
+  .pane__path .sep { color: #a19f97; }
+  .cols { height: 24px; flex: none; display: flex; align-items: center; padding: 0 14px 0 44px; font-size: 12px; color: var(--app-text3); border-bottom: 1px solid var(--app-border-faint); }
+  .cols span:first-child { flex: 1; }
+  .cols .on { color: var(--app-text); font-weight: 700; }
+  .cols .d { width: 92px; text-align: right; }
+  .rows { flex: 1; overflow: hidden; padding: 2px 0; }
+  .row { height: 28px; display: flex; align-items: center; gap: 10px; padding: 0 14px; position: relative; font-size: 13px; }
+  .row .n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .d { width: 92px; text-align: right; color: var(--app-text3); font-size: 12px; white-space: nowrap; }
+  .row.is-sel { background: var(--app-muted); }
+  .row.is-sel::before { content: ""; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--app-accent); }
+  .row.is-new { animation: newrow 1.6s ease-out; }
+  .row.is-gone { color: var(--app-text3); }
+  .row.is-gone .ic { opacity: .4; }
+  .row .warn { font-size: 11px; color: #a33; margin-left: 6px; }
+  .row small { display: block; font-size: 11px; color: var(--app-text3); }
+  .pocketrows .row { height: 40px; }
+  @keyframes newrow { 0% { background: #f6d9cc; } 100% { background: transparent; } }
+  .ic { width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; font-size: 9px; font-weight: 700; color: #fff; flex: none; }
+  .ic.fd { background: #e8c468; color: #6b5313; }
+  .ic.xl { background: #1d7044; } .ic.pp { background: #c4552f; } .ic.pdf { background: #b3261e; font-size: 7px; }
+  .ic.img { background: #6a9bcc; } .ic.doc { background: #2b5797; }
+  .lane { flex: none; width: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; background: var(--app-subtle); border-left: 1px solid var(--app-border); border-right: 1px solid var(--app-border); }
+  .abtn { width: 44px; height: 44px; border-radius: 12px; background: var(--app-bg); border: 1px solid var(--app-border); display: grid; place-items: center; font-size: 20px; color: var(--app-text2); }
+  .abtn.is-off { opacity: .35; }
+  .abtn.is-press { background: var(--app-accent); color: #fff; border-color: var(--app-accent); }
+  .tab { padding: 3px 12px; border: 1px solid var(--app-border-faint); border-bottom: 0; border-radius: 7px 7px 0 0; background: var(--app-subtle); color: var(--app-text2); white-space: nowrap; }
+  .tab.on { background: var(--app-bg); color: var(--app-text); font-weight: 700; border-color: var(--app-border); }
+  .tab .cnt { font-size: 10px; color: #fff; background: var(--app-accent); border-radius: 8px; padding: 0 6px; margin-left: 4px; font-weight: 500; }
+  .clear { font-size: 11px; padding: 2px 10px; margin-bottom: 3px; border: 1px solid var(--app-border); border-radius: 6px; background: #fff; color: var(--app-text2); }
+  .clear.is-press { background: var(--app-accent); color: #fff; border-color: var(--app-accent); }
+  .empty { padding: 14px; font-size: 12px; color: var(--app-text3); }
+  .status { height: 28px; flex: none; background: var(--app-subtle); display: flex; align-items: center; padding: 0 14px; font-size: 12px; color: var(--app-text3); white-space: nowrap; overflow: hidden; gap: 10px; border-top: 1px solid var(--app-border-faint); }
+  .status b { color: var(--app-text2); font-weight: 500; }
+  .status.ok { color: #2e6b3a; }
+  .status.ng { color: #a33; }
+  /* 進み具合 */
+  .pbar { height: 6px; border-radius: 3px; background: var(--app-muted); overflow: hidden; flex: none; }
+  .pbar i { display: block; height: 100%; background: var(--app-accent); border-radius: 3px; }
+  .pbar.done i { background: #3f8a52; }
+  .cancel { font-size: 11px; padding: 1px 10px; border: 1px solid var(--app-border); border-radius: 6px; background: #fff; color: var(--app-text2); }
+  .toast { position: absolute; right: 0; top: 432px; width: 330px; padding: 10px 14px; border-radius: 10px; background: var(--app-bg); border: 1px solid var(--app-border); box-shadow: 0 8px 24px rgba(20,20,19,.20); font-size: 12px; color: var(--app-text2); display: flex; flex-direction: column; gap: 6px; }
+  .toast b { color: var(--app-text); font-size: 13px; }
+  .toast .ln { display: flex; align-items: center; gap: 8px; }
+  .toast .ln .pbar { flex: 1; }
+  .dlg { position: absolute; z-index: 5; background: var(--app-bg); border: 1px solid var(--app-border); border-radius: 10px; box-shadow: 0 16px 40px rgba(20,20,19,.28); color: var(--app-text); font-size: 13px; overflow: hidden; }
+  .dlg__title { height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 12px; font-size: 12px; color: var(--app-text2); border-bottom: 1px solid var(--app-border-faint); }
+  .dlg__title .app { width: 12px; height: 12px; border-radius: 3px; background: var(--app-accent); }
+  .dlg__body { padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; }
+  .dlg__body p { margin: 0; line-height: 1.6; }
+  .dlg__btns { display: flex; gap: 8px; justify-content: flex-end; padding: 0 18px 14px; }
+  .btn { padding: 5px 14px; border-radius: 7px; border: 1px solid var(--app-border); background: #fff; font-size: 12px; color: var(--app-text); white-space: nowrap; }
+  .btn.pri { background: var(--app-accent); border-color: var(--app-accent); color: #fff; }
+  .btn.danger { background: #b3261e; border-color: #b3261e; color: #fff; }
+  .cmp { display: grid; grid-template-columns: 70px 1fr 1fr; gap: 4px 12px; font-size: 12px; color: var(--app-text2); background: var(--app-subtle); border-radius: 8px; padding: 8px 12px; }
+  .cmp b { color: var(--app-text); font-weight: 500; }
+  .chk { font-size: 12px; color: var(--app-text2); display: flex; align-items: center; gap: 6px; }
+  .chk i { width: 13px; height: 13px; border: 1px solid #8d8b84; border-radius: 3px; display: inline-block; }
+  .list { border: 1px solid var(--app-border-faint); border-radius: 8px; overflow: hidden; }
+  .list div { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 12px; border-bottom: 1px solid var(--app-border-faint); }
+  .list div:last-child { border-bottom: 0; }
+  .list small { margin-left: auto; color: var(--app-text3); }
+  .how { position: absolute; left: 0; top: 440px; max-width: 600px; padding: 8px 12px; border-radius: 8px; background: #fffaf2; border: 1px solid #e3c9a8; font-size: 13px; color: #4a3a22; box-shadow: 0 4px 12px rgba(0,0,0,.08); }
+  .how b { color: #8a4b1e; }
+  .mk-keycap { left: auto; bottom: auto; right: 24px; top: 18px; transform: none; }
+  /* ページ */
+  .mk-decided { margin: 24px 0 8px; }
+  .mk-decided h2 { font-size: 17px; margin: 0 0 6px; }
+  .mk-decided ul { margin: 0; padding-left: 1.3em; color: var(--pg-text2); font-size: 14px; }
+  .cols .s, .row .s { width: 72px; text-align: right; }
+  .row .s { color: var(--app-text3); font-size: 12px; white-space: nowrap; }
+  .wins { left: 10px; width: 860px; }
+  .favbtn { width: 30px; height: 30px; flex: none; margin: 6px 0 2px 10px; border-radius: 7px; border: 1px solid var(--app-border-faint); background: var(--app-surface); display: grid; place-items: center; font-size: 15px; color: var(--app-text2); }
+  .favbtn.on { background: var(--app-accent); border-color: var(--app-accent); color: #fff; }
+  .pathrow { display: flex; align-items: center; }
+  .pathrow .pane__path { flex: 1; margin-left: 6px; }
+  .handle { position: absolute; left: -1px; top: 150px; width: 14px; height: 90px; border-radius: 0 8px 8px 0; background: var(--app-muted); border: 1px solid var(--app-border); border-left: 0; display: grid; place-items: center; font-size: 10px; color: var(--app-text3); z-index: 3; }
+  .handle.on { background: var(--app-accent); border-color: var(--app-accent); color: #fff; }
+  .flist { background: var(--app-bg); display: flex; flex-direction: column; padding: 8px 0; }
+  .flist h4 { margin: 2px 14px 6px; font-size: 11px; color: var(--app-text3); font-weight: 500; }
+  .flist .it { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 14px; font-size: 13px; white-space: nowrap; position: relative; }
+  .flist .it .ic { width: 16px; height: 16px; }
+  .flist .it.on { background: var(--app-muted); }
+  .flist .it.on::before { content: ""; position: absolute; left: 4px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--app-accent); }
+  .flist .it.hov { background: #f6d9cc; }
+  .flist.inside { flex: none; width: 170px; border-right: 1px solid var(--app-border); background: #f6f4ee; }
+  .flist.over { position: absolute; left: 0; top: 30px; bottom: 28px; width: 210px; z-index: 4; border-right: 1px solid var(--app-border); box-shadow: 8px 0 24px rgba(20,20,19,.18); }
+  .flist.outside { position: absolute; left: 2px; top: 40px; width: 150px; border: 1px solid var(--app-border); border-radius: 10px; box-shadow: 0 10px 28px rgba(20,20,19,.22); }
+  .flist.slide { animation: slide .25s ease-out; }
+  @keyframes slide { 0% { transform: translateX(-30px); opacity: 0; } 100% { transform: none; opacity: 1; } }
+  .drop { position: absolute; left: 10px; right: 10px; top: 42px; z-index: 4; background: var(--app-bg); border: 1px solid var(--app-border); border-radius: 8px; box-shadow: 0 10px 24px rgba(20,20,19,.18); padding: 6px 0; }
+  .drop h4 { margin: 2px 14px 4px; font-size: 11px; color: var(--app-text3); font-weight: 500; }
+  .drop .it { height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 14px; font-size: 13px; }
+  .drop .it .ic { width: 16px; height: 16px; }
+  .drop .it.on { background: var(--app-muted); }
+  .caret { display: inline-block; width: 1.5px; height: 16px; background: var(--app-text); vertical-align: -3px; margin-left: 1px; }
+  .cursor { position: absolute; z-index: 8; width: 0; height: 0; border-left: 8px solid transparent; border-right: 8px solid transparent; border-bottom: 18px solid #1b1b1b; transform: rotate(-30deg); filter: drop-shadow(0 1px 1px rgba(255,255,255,.9)); }
+</style>
+</head>
+<body>
+<main class="mk-page">
+  <header class="mk-head">
+    <h1>棚(Tana)のFavoritesの引き出し</h1>
+    <p>ボタンを押すと, 左にFavoritesの一覧が出る形の細部を決めます. 決めたいのは3つです. 一覧が出る場所(場面1), 選んだあと閉じるか(場面2), ボタンの場所(場面0). 軸の欄でA/B/Cを押すと, その場面の画面が描き変わります. フォルダーの名前は架空です.</p>
+  </header>
+  <div id="mock"></div>
+  <section class="mk-decided">
+    <h2>決まっていること(このモックの前提)</h2>
+    <ul>
+      <li>キーボードでは, パスの欄を押すか<kbd>Ctrl</kbd>+<kbd>L</kbd>で欄の下に一覧を出し, 打って絞り込む(F38. 場面3).</li>
+      <li>足すのは<kbd>Ctrl</kbd>+<kbd>D</kbd>(F65). 足した順に並べ, <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd>で並べ替える(F66). 外すのは行の×か<kbd>Del</kbd>(F67).</li>
+      <li>hikidashiのモードのボタンのような円弧にはしない(ユーザー).</li>
+      <li>色, 大きさ, 文言は仮.</li>
+    </ul>
+  </section>
+</main>
+
+<script src="mock-kit.js"></script>
+<script>
+(() => {
+  const { parts, esc } = Mock;
+
+  const groups = [
+    { key: "where", title: "1. 一覧が出る場所", scenes: [1], options: [
+      { value: "a", label: "A 窓の中の左に欄", note: "窓の中の左に細い欄ができ, ファイルの一覧は右に押される. 何も隠れない. 一覧の幅が狭くなる." },
+      { value: "b", label: "B 窓の中で上に重なる", note: "引き出しのように左から滑り出て, ファイルの一覧の上に重なる. 一覧の幅は変わらない. 左の端のファイルが隠れる." },
+      { value: "c", label: "C 窓の左の外", note: "hikidashiのモードのボタンと同じく, 窓の左の縁の外に出る. 窓の中は何も変わらない. 窓が画面の左端にあると中に出す." },
+    ] },
+    { key: "stay", title: "2. 選んだあと", scenes: [2], options: [
+      { value: "a", label: "A 閉じる", note: "選ぶと閉じる. 移ったあとは一覧を広く使える. 続けて別のFavoriteへ移るときは, もう一度押す." },
+      { value: "b", label: "B 開いたまま", note: "もう一度ボタンを押すまで出しておく. 開いているかは窓ごとに覚える. エクスプローラーの左の一覧に近い." },
+    ] },
+    { key: "btn", title: "3. ボタンの場所", scenes: [0, 1], options: [
+      { value: "a", label: "A パスの欄の左の☆", note: "パスの欄の左に☆のボタン. Favoritesとパスがそばにあり, 関係が分かる." },
+      { value: "b", label: "B 窓の左の縁のつまみ", note: "窓の左の縁に, 引き出しのつまみのような細いタブ. 引き出しの形が分かりやすい. 小さいので押しにくい." },
+    ] },
+  ];
+
+  const FAVS = ["Downloads", "定例", "報告_12月", "Box 共有", "設計レビュー"];
+  const ROWS = [["参考", "fd", "12/02 09:00", ""], ["測定結果_EVT_ch3.pdf", "pdf", "12/08 09:40", "2.4 MB"], ["報告資料_12月.pptx", "pp", "12/08 12:10", "38.1 MB"], ["見積_ALPHA社_v3.xlsx", "xl", "12/06 17:12", "86 KB"]];
+  const ROWS2 = [["議事録_1201.docx", "doc", "12/01 18:00", "48 KB"], ["定例_11月.pptx", "pp", "11/28 10:00", "5.2 MB"]];
+  const ICON = { fd: "", xl: "X", pp: "P", pdf: "PDF", doc: "W" };
+  const PATH = { "報告_12月": ["Box", "ProjectA", "報告_12月"], "定例": ["Box", "共有", "定例"] };
+
+  const initial = () => ({ step: 0, at: "報告_12月", open: false, hov: "", drop: false, key: "", cur: null });
+  const steps = [
+    { caption: "<strong>いつもの窓.</strong> Favoritesは見えていない. ボタンの場所が案で違う.",
+      apply(S) { S.step = 0; } },
+    { caption: "<strong>ボタンを押すと, 左にFavoritesが出る.</strong>",
+      apply(S) { S.step = 1; S.open = true; S.hov = "定例"; } },
+    { caption: "<strong>「定例」を押して移る.</strong>",
+      apply(S, c) { S.step = 2; S.at = "定例"; S.hov = ""; S.open = c.stay === "b"; } },
+    { caption: "<strong>キーボードでは, 今までどおりCtrl+Lで欄の下に出して打って絞り込む.</strong>",
+      apply(S) { Object.assign(S, { step: 3, open: false, drop: true, key: "Ctrl+L" }); } },
+  ];
+
+  const crumbs = (a) => a.map(esc).join(` <span class="sep">›</span> `);
+  const rowsHtml = (rows) => rows.map(([n, t, d, s]) => `<div class="row"><span class="ic ${t}">${ICON[t]}</span><span class="n">${esc(n)}</span><span class="d">${d}</span><span class="s">${s}</span></div>`).join("");
+
+  function render(S, c, ctx) {
+    const fl = (cls) => `<div class="flist ${cls}${ctx.flash.open ? " slide" : ""}"><h4>Favorites</h4>${FAVS.map((n) => `<div class="it${n === S.at ? " on" : ""}${n === S.hov ? " hov" : ""}"><span class="ic fd"></span>${esc(n)}</div>`).join("")}</div>`;
+    const btn = c.btn === "a" ? `<span class="favbtn${S.open ? " on" : ""}">☆</span>` : "";
+    const drop = S.drop ? `<div class="drop"><h4>Favorites</h4>${FAVS.map((n) => `<div class="it${n === "Downloads" ? " on" : ""}"><span class="ic fd"></span>${esc(n)}</div>`).join("")}</div>` : "";
+    const pane = `<div class="pane is-active"><div class="pathrow">${btn}<div class="pane__path">${crumbs(PATH[S.at])}${S.drop ? `<span class="caret"></span>` : ""}</div></div>${drop}<div class="cols"><span class="on">Name ▲</span><span class="d">Modified</span><span class="s">Size</span></div><div class="rows">${rowsHtml(S.at === "定例" ? ROWS2 : ROWS)}</div></div>`;
+    const inside = S.open && c.where === "a" ? fl("inside") : "";
+    const over = S.open && c.where === "b" ? fl("over") : "";
+    const outside = S.open && c.where === "c" ? fl("outside") : "";
+    const handle = c.btn === "b" ? `<div class="handle${S.open ? " on" : ""}">${S.open ? "‹" : "›"}</div>` : "";
+    const win = `<div class="win" style="left:160px;top:0;width:680px;height:420px"><div class="win__title"><span class="app"></span>${esc(S.at)}<span class="sp"></span><span class="btns">— □ ×</span></div>` +
+      `<div class="win__body">${inside}${pane}</div>${over}${handle}<div class="status"><b>Ctrl+L</b> Favorites · <b>Ctrl+D</b> add to Favorites · <b>Space</b> preview</div></div>`;
+    let cur = "";
+    if (S.step === 0 || S.step === 1) cur = c.btn === "a" ? `<div class="cursor" style="left:${(c.where === "a" && S.open ? 182 : 12) + 170}px;top:52px"></div>` : `<div class="cursor" style="left:166px;top:200px"></div>`;
+    ctx.layer("desk").innerHTML = `<div class="desk"></div><div class="bar"><i></i><i></i><i class="me"></i><i></i></div><div class="clock">13:05</div>`;
+    ctx.layer("app").innerHTML = `<div class="wins">${win}${outside}${cur}</div>`;
+    ctx.layer("over").innerHTML = parts.keycap(S.key);
+  }
+
+  Mock.page({
+    id: "tana-favs", title: "棚(Tana)のFavoritesの引き出し", root: document.getElementById("mock"), W: 1000, H: 600, groups, steps, initial, render,
+    diff: (a, b) => ({ open: b.open && !a.open }),
+    focus: (S, c, stage) => stage.querySelector(".wins"),
+  });
+})();
+</script>
+</body>
+</html>
