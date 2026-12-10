@@ -1,6 +1,6 @@
 # 棚(Tana)
 
-Windows向けの軽いファイルマネージャー. hikidashi(`maonthemoon/hikidashi`)の兄弟アプリ. 今は設計の段階で, コードはまだない(実装はhikidashi v1の後. `決定事項.md`のF9).
+Windows向けの軽いファイルマネージャー. hikidashi(`maonthemoon/hikidashi`)の兄弟アプリ. 2026-12-11から, hikidashi v1と並行して実装を始めた(`決定事項.md`のF80). 初めの版で範囲は絞らず, 決まっている機能は全部作る(F82).
 
 ## 文書
 
@@ -13,6 +13,7 @@ Windows向けの軽いファイルマネージャー. hikidashi(`maonthemoon/hik
 |---|---|
 | `設計.md` | 何を作るか, 窓と操作, 確かめていないこと |
 | `決定事項.md` | 決めたこと(F1〜) |
+| `tools/check-hikidashi.sh`, `tools/hikidashi-upstream.tsv` | hikidashiから写したファイルの台帳と, 写した後のhikidashiの直しを出すスクリプト(F81) |
 | `rustyfiles調査.md` | Rust製のファイルマネージャーrustyfiles(MIT)のうち, 棚で写せる, 真似できる部分 |
 | `会話の記録.md` | 設計の壁打ち(hikidashiのセッションで行った分)から棚の部分だけを抜き出したもの. 決定の元になったユーザーの使い方と考え |
 | `渡しの構想メモ.md` | ユーザーが別に壁打ちした元の構想(渡し). 一部は`設計.md`で置き換わった |
@@ -34,9 +35,9 @@ Windows向けの軽いファイルマネージャー. hikidashi(`maonthemoon/hik
 - セッションの終わりに, `会話の記録.md`の「セッションの記録」に1行足す(日付, 決めた番号, 何をしたか).
 - 済んだ経緯が`HANDOFF.md`にたまったら, `HISTORY.md`に移す.
 
-## 実装を始めたら(予定. hikidashiと同じ)
+## 実装(hikidashiと同じ)
 
-実装はF9のとおりhikidashi v1の後. 始めるときに, ここをビルドとテストの手順に書き直す.
+Cargoのワークスペースを作ったら, ここにビルドとテストの手順を書く.
 
 - 開発はRaspberry Pi(Linux)で行い, Windowsでの動作確認は会社PCで行う. こちらではWindowsでの動作確認ができない.
 - 本体はRust + Win32. Raspberry Piで`x86_64-pc-windows-gnu`向けにクロスコンパイルする. 画面はGPUで描く仕組みを使わず, 入力欄(パスの欄, 絞り込みの欄, 名前の変更)はWindows標準のテキストボックスにする(日本語入力のため).
@@ -47,16 +48,18 @@ Windows向けの軽いファイルマネージャー. hikidashi(`maonthemoon/hik
 - キーや画面の動きを変えたら, Actionsのe2e(スキル`windows-e2e`)に確認を足す. e2eで確かめたことと, 実機でしか確かめられないこと(会社PCの本物のフォルダー, Box, ネットワークドライブ, 速さ, 日本語入力, TeamsとOutlookへのドラッグ, 会社PCの制限)は分けて報告する.
 - 実機での確認は, e2eが通ってから会社PCで行う. 渡すたびに確認のページを作り, 実機でしか分からないことだけを入れる(テストとe2eで確かめたことは初めに1行でまとめる). 一度OKになった項目は入れない.
 - リリースの初めに, 前のリリースからの変更点がREADMEとマニュアルに書かれているかを確かめ, なければ書く.
-- 人に配るまでは, このリポジトリだけで作る(F48). 作業ブランチもe2eもこのリポジトリに置く. このリポジトリは2026-12-11から公開なので, Actionsの枠は気にしなくてよい(F77). 会社の人に配るときに, hikidashiと同じく`tana`(ソース, exe, README)と`tana-dev`(開発用の文書)に分け, ここを書き直す.
+- 人に配るまでは, このリポジトリだけで作る(F48). 作業ブランチもe2eもこのリポジトリに置く. このリポジトリは2026-12-11から公開なので, Actionsの枠は気にしなくてよい(F77). 会社PCはWindowsのgitでこのリポジトリをcloneし, `bin/Tana.exe`を`git pull`で受け取る(F84). 会社の人に配るときに, hikidashiと同じく`tana`(ソース, exe, README)と`tana-dev`(開発用の文書)に分け, ここを書き直す.
+- クレートは`決定事項.md`のF83のもの. それ以外を足すときは, 足す前にユーザーに確認する.
 
 ## hikidashiとの関係
 
 - hikidashiの`hikidashi-core`をライブラリとして読み込む. 読み込み方は`決定事項.md`のF45. Raspberry Piでは, hikidashiを`~/project/work/hikidashi`にcloneしておく.
+- hikidashiの`crates/app`などから写したファイルは, `tools/hikidashi-upstream.tsv`に1行足す(棚のパス, hikidashiのパス, 写した元の`main`と`wip/v1`のcommit. タブ区切り). 一部だけ写したときも元のファイルの単位で書く(F81).
+- セッションの初めと, 会社PCに渡す前に`tools/check-hikidashi.sh`を実行する. 出たhikidashiのcommitは, 中身を見て棚に入れるか要らないかを決め, 入れたら(要らないと決めたときも)`tools/check-hikidashi.sh ack <棚のパス>`で印を進める. 要らないと決めた理由はcommitのメッセージに書く. hikidashi v1が`main`に入ったら`cargo update -p hikidashi-core`で取り込む(F78).
 - hikidashiのコードや文書を直すときは, 先にhikidashiの`AGENTS.md`を読んで従う. hikidashiのv0.2系と`wip/v1`の作業に影響させない(ユーザーの指示).
 - hikidashiから棚を呼ぶ形(ポケットへ入れる命令. F18)を変えるときは, hikidashiの文書も直す.
 
 ## 守ること
 
 - 会社の情報(社名, 社内のホスト名, 人の名前など)を入れない. このリポジトリは公開なので, 入れると誰でも読める(F77).
-- クレートを足すときは, 足す前にユーザーに確認する.
 - rustyfiles(MIT)のコードを写すときは, 著作権表示と許諾文を`THIRD-PARTY-NOTICES.txt`に入れる. 外から取ってきたコードは読むだけにし, 実行しない.
