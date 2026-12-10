@@ -11,4 +11,6 @@
 
 ## 回答待ち
 
+- 実装を始める前の確認(2026-12-11に挙げた12件). 決まったのはF78(`hikidashi-core`は`main`), F79(Windowsの部品は写す). 残りは, F9を置き換えて今始めるか, 初めの版の範囲, クレート(`notify`, `zip`は hikidashiのX53と同じ指定, ほかに要るもの), 会社PCへの渡し方(公開になったのでWindowsのgitで直接clone), モックで聞く細部(並べ替え, 一覧のキーの残り, 外で変わったフォルダー).
+
 - rustyfilesから写すときに新しく要るクレート(`notify`, `zip`, `roxmltree`など)を足してよいか(測るexeの`windows`と`hikidashi-core`はF49で了承).
