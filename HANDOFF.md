@@ -10,4 +10,5 @@
 
 ## 回答待ち
 
-- 実装をcodex-loopで進めてよいか(計画を見せてから聞く).
+- 一覧の細部のモック(初版. 8軸) https://claude.ai/artifact/9ijxzj4pADYJ1qKmKrNTAe (元`mock-src/browse.html`)の回答. 回答のあと, 残った確認事項だけのモックを出し直す.
+- 実装をcodex-loopで進めてよいか.
