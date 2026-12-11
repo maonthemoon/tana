@@ -410,6 +410,11 @@ impl FolderView {
         self.select_with_reveal(action, 1, false);
     }
 
+    pub fn clear_selection(&mut self) {
+        self.pending_selection = None;
+        self.selection = Selection::default();
+    }
+
     fn select_with_reveal(&mut self, action: SelectionAction, page: usize, reveal: bool) {
         self.pending_selection = None;
         self.selection.apply(&self.rows, action);

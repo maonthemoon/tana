@@ -2,6 +2,7 @@
 
 pub mod address;
 pub mod box_folder;
+pub mod context_menu;
 pub mod fileops;
 pub mod launch;
 pub mod listing;

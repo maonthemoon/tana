@@ -27,6 +27,10 @@ public static class TanaE2E
     [DllImport("user32.dll")]
     private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]
+    public static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")]
     private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam,
@@ -126,6 +130,16 @@ public static class TanaE2E
         var info = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
         return thread != 0 && GetGUIThreadInfo(thread, ref info) && info.Active == window
             ? info.Focus : IntPtr.Zero;
+    }
+
+    public static bool ContextMenuOpen(IntPtr window)
+    {
+        const uint inMenuMode = 0x0004, popupMenuMode = 0x0010;
+        uint pid;
+        uint thread = GetWindowThreadProcessId(window, out pid);
+        var info = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
+        return thread != 0 && GetGUIThreadInfo(thread, ref info) && info.MenuOwner == window
+            && (info.Flags & (inMenuMode | popupMenuMode)) != 0;
     }
 
     public static bool AllTextSelected(IntPtr edit)
@@ -495,16 +509,29 @@ Invoke-Case "8 一覧をローマ字とファイル名で絞り込む" {
     } 10000)
 } $reset
 
-function Write-FilesInOtherProcess([string]$Folder, [string]$Prefix, [int]$Count) {
+# -Burstのときは, 先にフォルダーの外(同じドライブ)に作っておき, 名前の付け替えで一度に入れる.
+# ファイルを作る速さはマシンによって違い, 300件を作る間に150msに256件を超えないことがあるため
+# (2つ目の計画のe2eで, mainでも +140, +160 に分かれてケース11が落ちた).
+function Write-FilesInOtherProcess([string]$Folder, [string]$Prefix, [int]$Count, [switch]$Burst) {
     $folderLiteral = $Folder.Replace("'", "''")
     $prefixLiteral = $Prefix.Replace("'", "''")
+    $burstLiteral = if ($Burst) { '$true' } else { '$false' }
     $command = @"
 `$ErrorActionPreference = 'Stop'
-`$start = [Diagnostics.Stopwatch]::GetTimestamp()
-for (`$i = 0; `$i -lt $Count; `$i++) {
-    `$name = '{0}{1:D3}.txt' -f '$prefixLiteral', `$i
-    [IO.File]::Create([IO.Path]::Combine('$folderLiteral', `$name)).Dispose()
+`$burst = $burstLiteral
+`$target = '$folderLiteral'
+`$stage = `$target.TrimEnd('\') + '-stage'
+`$names = for (`$i = 0; `$i -lt $Count; `$i++) { '{0}{1:D3}.txt' -f '$prefixLiteral', `$i }
+if (`$burst) {
+    [IO.Directory]::CreateDirectory(`$stage) | Out-Null
+    foreach (`$name in `$names) { [IO.File]::Create([IO.Path]::Combine(`$stage, `$name)).Dispose() }
 }
+`$start = [Diagnostics.Stopwatch]::GetTimestamp()
+foreach (`$name in `$names) {
+    if (`$burst) { [IO.File]::Move([IO.Path]::Combine(`$stage, `$name), [IO.Path]::Combine(`$target, `$name)) }
+    else { [IO.File]::Create([IO.Path]::Combine(`$target, `$name)).Dispose() }
+}
+if (`$burst) { [IO.Directory]::Delete(`$stage) }
 `$start
 "@
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
@@ -562,7 +589,7 @@ Invoke-Case "11 一度に300件増えたら読み直す" {
     Check "11 一覧の窓が前面にある" $focused
     if (-not $focused) { return }
 
-    Write-FilesInOtherProcess $folder "many_" 300 | Out-Null
+    Write-FilesInOtherProcess $folder "many_" 300 -Burst | Out-Null
     Check "11 watchのrereadが出て全305件が一覧に入る" (Wait-Until {
         $caseLog = Get-CaseLog
         $caseLog -cmatch ($timePattern + 'watch: 1 reread\r?$') -and
@@ -1305,6 +1332,117 @@ Invoke-Case "22 窓の間でファイルをドラッグする" {
         -not (Test-Path -LiteralPath (Join-Path $src "z.txt")) -and
         -not (Test-Path -LiteralPath (Join-Path $dst "z.txt"))
     })
+} $reset
+
+# 棚が見るAPPDATAだけをテスト用に変え, 普段の設定を触らない.
+function Start-MenuTana([string]$Case, [switch]$WindowsItems) {
+    $fixture = New-NameFixture $Case
+    $folder = Join-Path $fixture "list"
+    New-Item -ItemType Directory -Force -Path (Join-Path $folder "subfolder") -ErrorAction Stop | Out-Null
+    [IO.File]::WriteAllText((Join-Path $folder "memo.txt"), "memo")
+    $previousAppData = $env:APPDATA
+    try {
+        $env:APPDATA = Join-Path $fixture "appdata"
+        $settings = Join-Path $env:APPDATA "Tana"
+        New-Item -ItemType Directory -Force -Path $settings -ErrorAction Stop | Out-Null
+        $config = Join-Path $settings "config.toml"
+        if ($WindowsItems) {
+            @('[context_menu]', 'windows = ["Open with", "Edit"]') | Set-Content -LiteralPath $config -Encoding utf8
+        } elseif (Test-Path -LiteralPath $config) {
+            Remove-Item -LiteralPath $config -ErrorAction Stop
+        }
+        (Start-ListingTana $folder) -and
+            (Wait-Until { (Get-ListingView) -cmatch ' rows=subfolder\|memo\.txt$' })
+    } finally {
+        $env:APPDATA = $previousAppData
+    }
+}
+
+function Open-TanaContextMenu($Window, [int]$Row, [string]$Pattern) {
+    $point = [TanaE2E]::ListPoint($Window.Handle, $Row)
+    $offset = Get-LogEnd
+    [E2E]::Click($point[0], $point[1], $true)
+    Wait-Until {
+        [TanaE2E]::ContextMenuOpen($Window.Handle) -and
+        (Get-LogFrom $offset) -cmatch ($timePattern + $Pattern)
+    }
+}
+
+function Close-TanaContextMenu($Window) {
+    [E2E]::Press($VK.Esc)
+    Wait-Until {
+        -not [TanaE2E]::ContextMenuOpen($Window.Handle) -and
+        [TanaE2E]::FocusedControl($Window.Handle) -eq $Window.Handle
+    }
+}
+
+Invoke-Case "23 棚の右クリックメニュー" {
+    $ready = Start-MenuTana "23"
+    Check "23 設定ファイルなしで一覧を開く" $ready
+    if (-not $ready) { return }
+    $window = @(Get-AppWindows)[0]
+    $fileMenu = 'menu: own=Open\|Copy\|Cut\|Copy path\|Rename\|Delete windows= wait=\d+ms\r?$'
+    $folderMenu = 'menu: own=Open\|Open in new window\|Copy\|Cut\|Copy path\|Rename\|Delete windows= wait=\d+ms\r?$'
+    $backgroundMenu = 'menu: own=Paste\|New folder windows= wait=\d+ms\r?$'
+    $shown = Open-TanaContextMenu $window 1 $fileMenu
+    Check "23 memo.txtの項目が指定の順で出る" $shown
+    if (-not $shown) { return }
+    Save-Screen "23_file_menu"
+    $closed = Close-TanaContextMenu $window
+    Check "23 Escでファイルのメニューを閉じる" $closed
+    if (-not $closed) { return }
+
+    $shown = Open-TanaContextMenu $window 0 $folderMenu
+    Check "23 フォルダーではOpen in new windowも出る" $shown
+    if (-not $shown) { return }
+    $closed = Close-TanaContextMenu $window
+    Check "23 Escでフォルダーのメニューを閉じる" $closed
+    if (-not $closed) { return }
+
+    $shown = Open-TanaContextMenu $window 3 $backgroundMenu
+    Check "23 空いた所ではPasteとNew folderが出る" $shown
+    if (-not $shown) { return }
+    $closed = Close-TanaContextMenu $window
+    Check "23 Escで空いた所のメニューを閉じる" $closed
+    if (-not $closed) { return }
+
+    $shown = Open-TanaContextMenu $window 1 $fileMenu
+    Check "23 memo.txtのメニューを開き直す" $shown
+    if (-not $shown) { return }
+    # 右クリックで開いたメニューは何も選んでいない. 1回目の↓で先頭のOpen, 5回目でRenameに移る.
+    # メニューはHomeで先頭へ移らない(T6のe2eでHomeの後の4回でCopy pathを選んだ).
+    for ($i = 0; $i -lt 5; $i++) { [E2E]::Press($VK.Down) }
+    $renameLogOffset = Get-LogEnd
+    [E2E]::Press($VK.Enter)
+    $editing = Wait-Until {
+        $edit = [TanaE2E]::FocusedControl($window.Handle)
+        $edit -ne [IntPtr]::Zero -and $edit -ne $window.Handle -and
+        [TanaE2E]::PrefixSelected($edit, 8, 4) -and
+        (Get-LogFrom $renameLogOffset) -cmatch ($timePattern + 'menu: pick Rename\r?$')
+    }
+    Check "23 Renameでmemoの名前を選んだEDITが出る" $editing
+    if (-not $editing) { return }
+    $renameEdit = [TanaE2E]::FocusedControl($window.Handle)
+    [E2E]::Press($VK.Esc)
+    Check "23 EscでEDITを閉じて一覧に戻る" (Wait-Until {
+        (-not [TanaE2E]::IsWindow($renameEdit) -or -not [TanaE2E]::IsWindowVisible($renameEdit)) -and
+        [TanaE2E]::FocusedControl($window.Handle) -eq $window.Handle
+    })
+} $reset
+
+Invoke-Case "24 許可したWindowsのメニュー項目" {
+    $ready = Start-MenuTana "24" -WindowsItems
+    Check "24 設定ファイルを置いて一覧を開く" $ready
+    if (-not $ready) { return }
+    $window = @(Get-AppWindows)[0]
+    $allowed = '(?:Open with|Edit)[^|\r\n]*?'
+    $pattern = 'menu: own=Open\|Copy\|Cut\|Copy path\|Rename\|Delete windows=' +
+        $allowed + '(?:\|' + $allowed + ')* wait=\d+ms\r?$'
+    $shown = Open-TanaContextMenu $window 1 $pattern
+    Check "24 Open withかEditで始まるWindowsの項目だけが1件以上出る" $shown
+    if (-not $shown) { return }
+    Save-Screen "24_windows_menu"
+    Check "24 Escでメニューを閉じる" (Close-TanaContextMenu $window)
 } $reset
 
 Complete-E2E -Logs @($log)

@@ -8,3 +8,5 @@ license.workspace = true
 [dependencies]
 # hikidashiのローマ字の照合, パスの解釈, Boxの索引(F45, F78). 公開のhikidashiのmainを読む
 hikidashi-core = { git = "https://github.com/maonthemoon/hikidashi", branch = "main" }
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.2"

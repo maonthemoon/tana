@@ -403,6 +403,7 @@ impl Window {
         }
         if msg.hwnd == hwnd && GetFocus() == hwnd {
             let action: unsafe fn(&Self, HWND) = match (key, ctrl, shift) {
+                (VK_APPS, false, false) | (VK_F10, false, true) => Self::context_key,
                 (VK_F2, false, false) => Self::rename_selected,
                 (VK_DELETE, false, false) => Self::recycle_items,
                 (VK_DELETE, false, true) => return true,

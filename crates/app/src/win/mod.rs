@@ -3,6 +3,7 @@
 mod address;
 mod box_folder;
 mod clipboard;
+mod context_menu;
 mod dark;
 mod diag;
 mod dict;
@@ -52,7 +53,7 @@ use windows::Win32::UI::HiDpi::{
     MDT_EFFECTIVE_DPI,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_L, VK_MENU, VK_N, VK_SHIFT, VK_W,
+    GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_L, VK_MENU, VK_N, VK_SHIFT, VK_W,
 };
 use windows::Win32::UI::Shell::{SHGetKnownFolderPath, FOLDERID_Downloads, KF_FLAG_DONT_VERIFY};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -77,6 +78,7 @@ struct Window {
     scrollbar: Cell<HWND>,
     last_click: Cell<Option<OsString>>,
     drag_press: RefCell<Option<list_input::DragPress>>,
+    context_menu: RefCell<Option<context_menu::Pending>>,
     drop_registered: Cell<bool>,
     dpi: Cell<u32>,
     edit: Cell<HWND>,
@@ -249,6 +251,7 @@ unsafe fn create_window(target: LaunchTarget) -> Result<()> {
         scrollbar: Cell::default(),
         last_click: Cell::default(),
         drag_press: RefCell::default(),
+        context_menu: RefCell::default(),
         drop_registered: Cell::default(),
         dpi: Cell::new(dpi),
         edit: Cell::default(),
@@ -329,6 +332,9 @@ unsafe fn handle_window_shortcut(msg: &MSG) -> bool {
     }
     Rc::increment_strong_count(state);
     let window = Rc::from_raw(state);
+    if msg.wParam.0 == VK_ESCAPE.0 as usize && window.cancel_context_menu(hwnd) {
+        return true;
+    }
     if window.rename_handle() == msg.hwnd {
         return window.rename_key(hwnd, msg);
     }
@@ -653,7 +659,34 @@ unsafe fn window_proc_inner(
             window.update_rows(hwnd);
             LRESULT(0)
         }
+        context_menu::WM_READY => {
+            window.context_ready(hwnd);
+            LRESULT(0)
+        }
+        context_menu::WM_INVOKE_FAILED => {
+            if wp.0 == window.number as usize {
+                window.show_file_status(hwnd, "Couldn't run Windows item".into());
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == context_menu::TIMER => {
+            window.context_ready(hwnd);
+            LRESULT(0)
+        }
+        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => {
+            window.context_press(hwnd, lp);
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            window.context_release(hwnd, lp);
+            LRESULT(0)
+        }
+        WM_KILLFOCUS => {
+            window.cancel_context_menu(hwnd);
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            window.cancel_context_menu(hwnd);
             window.on_list_click(hwnd, wp, lp, msg == WM_LBUTTONDBLCLK);
             LRESULT(0)
         }
@@ -666,6 +699,7 @@ unsafe fn window_proc_inner(
             LRESULT(0)
         }
         WM_CANCELMODE => {
+            window.cancel_context_menu(hwnd);
             window.finish_list_press(hwnd, false);
             DefWindowProcW(hwnd, msg, wp, lp)
         }
@@ -694,6 +728,7 @@ unsafe fn window_proc_inner(
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         },
         WM_DESTROY => {
+            window.cancel_context_menu(hwnd);
             if window.drop_registered.replace(false) {
                 let _ = windows::Win32::System::Ole::RevokeDragDrop(hwnd);
             }
