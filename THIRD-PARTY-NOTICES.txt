@@ -3,7 +3,7 @@ Third-party notices for Tana
 ========================================================================
 rustyfiles (single_instance.rs, handover.rs, tray.rs, read_folder.rs, open_file.rs,
 crates/core/src/address.rs, crates/app/src/win/address.rs, netprobe.rs,
-ui_watch.rs, within.rs, watch_folder.rs, clipboard.rs, crates/app/src/win/fileops/)
+ui_watch.rs, within.rs, watch_folder.rs, clipboard.rs, drag_out.rs, crates/app/src/win/fileops/)
 ========================================================================
 
 MIT License

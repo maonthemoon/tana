@@ -552,4 +552,11 @@ impl FolderView {
     pub fn selected_path(&self, entry: &Entry) -> PathBuf {
         self.folder().join(&entry.name)
     }
+
+    pub fn selected_paths(&self) -> Vec<PathBuf> {
+        self.rows.iter().map(Row::entry)
+            .filter(|entry| self.selection.contains(&entry.name))
+            .map(|entry| self.selected_path(entry))
+            .collect()
+    }
 }

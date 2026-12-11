@@ -3,6 +3,7 @@
 mod actions;
 
 use super::clipboard::{self, Reply, Request};
+use super::drag_drop::PendingDrop;
 use super::fileops::{self, ConflictFile, Event, Job, JobId, Outcome, RunningJob};
 use super::operation_windows::{self, ConflictRow, TOAST_HEIGHT, TOAST_WIDTH};
 use super::{diag, read_folder, Window, WINDOWS};
@@ -39,6 +40,7 @@ pub fn initialize(sink: HWND) -> io::Result<()> {
         clipboard: clipboard::Worker::start(sink)?,
         origins: HashMap::new(),
         request: 0,
+        drops: Vec::new(),
         transfers: Vec::new(),
         toasts: Vec::new(),
         undo: UndoStack::default(),
@@ -94,10 +96,7 @@ impl Window {
                 if view.selection.is_empty() {
                     return;
                 }
-                let paths = view.rows.iter().map(|row| row.entry())
-                    .filter(|entry| view.selection.contains(&entry.name))
-                    .map(|entry| view.selected_path(entry))
-                    .collect();
+                let paths = view.selected_paths();
                 match action {
                     ClipboardCommand::Copy => Request::SetFiles(paths, Operation::Copy),
                     ClipboardCommand::Cut => Request::SetFiles(paths, Operation::Move),
@@ -110,6 +109,16 @@ impl Window {
         OPERATIONS.with_borrow_mut(|operations| {
             if let Some(operations) = operations {
                 operations.request(origin, request);
+            }
+        });
+    }
+
+    pub unsafe fn queue_drop(&self, hwnd: HWND, drop: PendingDrop) {
+        let origin = Origin::new(self, hwnd);
+        OPERATIONS.with_borrow_mut(|operations| {
+            if let Some(operations) = operations {
+                operations.drops.push((origin, drop));
+                SetTimer(Some(operations.sink), TIMER, 50, None);
             }
         });
     }
@@ -167,6 +176,7 @@ struct Operations {
     clipboard: clipboard::Worker,
     origins: HashMap<usize, Origin>,
     request: usize,
+    drops: Vec<(Origin, PendingDrop)>,
     transfers: Vec<Transfer>,
     toasts: Vec<Toast>,
     undo: UndoStack,
@@ -188,8 +198,19 @@ impl Operations {
         let cut_sequence = (operation == Operation::Move).then_some(files.sequence);
         let verb = if operation == Operation::Copy { "copy" } else { "move" };
         diag::log(&format!("clip: paste {} {verb} -> {}", files.paths.len(), destination.display()));
+        self.start_transfer(origin, Job { operation, sources: files.paths, destination }, cut_sequence, "paste");
+    }
+
+    unsafe fn drop_files(&mut self, origin: Origin, job: Job) {
+        let verb = if job.operation == Operation::Copy { "copy" } else { "move" };
+        diag::log(&format!("drop: {} {verb} -> {}", job.sources.len(), job.destination.display()));
+        self.start_transfer(origin, job, None, "drop files");
+    }
+
+    unsafe fn start_transfer(&mut self, origin: Origin, job: Job, cut_sequence: Option<u32>, action: &str) {
         let started = Instant::now();
-        let job = Job { operation, sources: files.paths, destination: destination.clone() };
+        let operation = job.operation;
+        let destination = job.destination.clone();
         match fileops::start(job, self.sink) {
             Ok(running) => {
                 if self.transfers.is_empty() && self.toasts.is_empty() {
@@ -207,7 +228,7 @@ impl Operations {
                     dialog: None,
                 });
             }
-            Err(error) => origin.status(format!("Can't paste: {error}")),
+            Err(error) => origin.status(format!("Can't {action}: {error}")),
         }
     }
 
@@ -218,6 +239,17 @@ impl Operations {
             if let Some(outcome) = self.transfers[index].receive() {
                 let transfer = self.transfers.remove(index);
                 self.finish(transfer, outcome);
+            } else {
+                index += 1;
+            }
+        }
+        let mut index = 0;
+        while index < self.drops.len() {
+            if self.drops[index].1.ready() {
+                let (origin, drop) = self.drops.remove(index);
+                if let Some(job) = drop.job() {
+                    self.queue_drop_job(origin, job);
+                }
             } else {
                 index += 1;
             }
@@ -269,7 +301,7 @@ impl Operations {
                 }
             }
         }
-        if self.transfers.is_empty() && self.toasts.is_empty() {
+        if self.transfers.is_empty() && self.toasts.is_empty() && self.drops.is_empty() {
             let _ = KillTimer(Some(self.sink), TIMER);
         }
     }

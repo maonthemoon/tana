@@ -9,7 +9,10 @@ use std::time::Duration;
 use tana_core::fileops::{copy_paths, Operation};
 use windows::core::{w, Error, Result, PCWSTR};
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, POINT, WPARAM};
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Com::{
+    CoInitializeEx, CoUninitialize, IDataObject, COINIT_APARTMENTTHREADED, DVASPECT_CONTENT,
+    FORMATETC, STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL,
+};
 use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT};
@@ -150,6 +153,29 @@ impl Block {
         std::mem::forget(self);
         Ok(())
     }
+
+    fn set_file_data(self, data: &IDataObject) -> Result<()> {
+        let format = file_drop_format();
+        let medium = STGMEDIUM {
+            tymed: format.tymed,
+            u: STGMEDIUM_0 { hGlobal: self.0 },
+            ..Default::default()
+        };
+        unsafe { data.SetData(&format, &medium, true)? };
+        // 成功するとデータオブジェクトがメモリーを所有する.
+        std::mem::forget(self);
+        Ok(())
+    }
+}
+
+pub(super) fn file_drop_format() -> FORMATETC {
+    FORMATETC {
+        cfFormat: CF_HDROP.0,
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as u32,
+        ..Default::default()
+    }
 }
 
 impl Drop for Block {
@@ -166,7 +192,7 @@ fn format_id(name: PCWSTR) -> Result<u32> {
     Ok(format)
 }
 
-fn set_files(owner: HWND, paths: &[PathBuf], operation: Operation, com: bool) -> Result<()> {
+fn file_drop_block(paths: &[PathBuf]) -> Result<Block> {
     let header = DROPFILES {
         pFiles: std::mem::size_of::<DROPFILES>() as u32,
         pt: POINT::default(),
@@ -180,11 +206,19 @@ fn set_files(owner: HWND, paths: &[PathBuf], operation: Operation, com: bool) ->
         bytes.extend(wide_os(path.as_os_str()).into_iter().flat_map(u16::to_le_bytes));
     }
     bytes.extend_from_slice(&[0, 0]);
+    Block::new(&bytes)
+}
+
+pub(super) fn set_drop_paths(data: &IDataObject, paths: &[PathBuf]) -> Result<()> {
+    file_drop_block(paths)?.set_file_data(data)
+}
+
+fn set_files(owner: HWND, paths: &[PathBuf], operation: Operation, com: bool) -> Result<()> {
     let effect = match operation {
         Operation::Copy => DROPEFFECT_COPY | DROPEFFECT_LINK,
         Operation::Move => DROPEFFECT_MOVE,
     };
-    let drop = Block::new(&bytes)?;
+    let drop = file_drop_block(paths)?;
     let preferred_format = format_id(w!("Preferred DropEffect"))?;
     let preferred = Block::new(&effect.to_le_bytes())?;
 
@@ -218,16 +252,7 @@ fn get_files(owner: HWND) -> Result<Option<Files>> {
     }
     unsafe {
         let hdrop = HDROP(GetClipboardData(CF_HDROP.0.into())?.0);
-        let count = DragQueryFileW(hdrop, u32::MAX, None);
-        let mut paths = Vec::new();
-        for index in 0..count {
-            let len = DragQueryFileW(hdrop, index, None) as usize;
-            let mut text = vec![0; len + 1];
-            let read = DragQueryFileW(hdrop, index, Some(&mut text)) as usize;
-            if read != 0 {
-                paths.push(PathBuf::from(OsString::from_wide(&text[..read])));
-            }
-        }
+        let paths = hdrop_paths(hdrop);
         if paths.is_empty() {
             return Ok(None);
         }
@@ -238,6 +263,16 @@ fn get_files(owner: HWND) -> Result<Option<Files>> {
         };
         Ok(Some(Files { paths, operation, sequence: GetClipboardSequenceNumber() }))
     }
+}
+
+pub(super) unsafe fn hdrop_paths(hdrop: HDROP) -> Vec<PathBuf> {
+    let count = DragQueryFileW(hdrop, u32::MAX, None);
+    (0..count).filter_map(|index| {
+        let len = DragQueryFileW(hdrop, index, None) as usize;
+        let mut text = vec![0; len + 1];
+        let read = DragQueryFileW(hdrop, index, Some(&mut text)) as usize;
+        (read != 0).then(|| PathBuf::from(OsString::from_wide(&text[..read])))
+    }).collect()
 }
 
 unsafe fn preferred_effect() -> Option<u32> {
@@ -266,10 +301,10 @@ fn clear_cut(owner: HWND, sequence: u32) -> Result<()> {
     Ok(())
 }
 
-struct ItemId(*mut ITEMIDLIST);
+pub(super) struct ItemId(pub(super) *mut ITEMIDLIST);
 
 impl ItemId {
-    fn parse(path: &OsStr) -> Option<Self> {
+    pub(super) fn parse(path: &OsStr) -> Option<Self> {
         let text = wide_os(path);
         let mut ptr = std::ptr::null_mut();
         unsafe { SHParseDisplayName(PCWSTR(text.as_ptr()), None, &mut ptr, 0, None) }.ok()?;

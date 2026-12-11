@@ -1,8 +1,11 @@
 use super::names::numbered_name;
 use super::{case_key, join_path, path_key, split_path, Operation, PathPair};
+use crate::listing::Entry;
 use crate::navigation::{encoded, normalize, root_len};
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum TreeKind {
@@ -248,6 +251,13 @@ fn is_same_or_descendant(folder: &OsStr, target: &OsStr) -> bool {
     target.strip_prefix(folder).is_some_and(|rest| {
         rest.is_empty() || folder.ends_with(b"\\") || rest.starts_with(b"\\")
     })
+}
+
+/// 一覧の外は受け付けず, フォルダーの行だけはその中へ落とす.
+pub fn drop_destination(folder: &Path, hit: Option<usize>, rows: &[impl Borrow<Entry>]) -> Option<PathBuf> {
+    let index = hit?;
+    let directory = rows.get(index).map(Borrow::borrow).filter(|entry| entry.attributes.directory);
+    Some(directory.map_or_else(|| folder.to_path_buf(), |entry| folder.join(&entry.name)))
 }
 
 /// Ctrl+Shiftはリンクを指定するため, コピー・移動の効果を返さない.

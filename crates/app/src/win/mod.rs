@@ -6,6 +6,8 @@ mod clipboard;
 mod dark;
 mod diag;
 mod dict;
+mod drag_drop;
+mod drag_out;
 mod file_ui;
 mod fileops;
 mod folder_view;
@@ -74,6 +76,8 @@ struct Window {
     e2e: bool,
     scrollbar: Cell<HWND>,
     last_click: Cell<Option<OsString>>,
+    drag_press: RefCell<Option<list_input::DragPress>>,
+    drop_registered: Cell<bool>,
     dpi: Cell<u32>,
     edit: Cell<HWND>,
     filter_edit: Cell<HWND>,
@@ -130,6 +134,7 @@ pub fn run() {
 }
 
 unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Launch) -> Result<()> {
+    let _ole = drag_drop::Ole::initialize()?;
     let target = launch_target(&launch)?;
     let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     let instance = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -243,6 +248,8 @@ unsafe fn create_window(target: LaunchTarget) -> Result<()> {
         e2e: std::env::var_os("TANA_E2E").is_some_and(|value| value == "1"),
         scrollbar: Cell::default(),
         last_click: Cell::default(),
+        drag_press: RefCell::default(),
+        drop_registered: Cell::default(),
         dpi: Cell::new(dpi),
         edit: Cell::default(),
         filter_edit: Cell::default(),
@@ -271,6 +278,10 @@ unsafe fn create_window(target: LaunchTarget) -> Result<()> {
     )?;
     NEXT_NUMBER.set(window.number + 1);
     WINDOWS.with(|windows| windows.borrow_mut().push(hwnd));
+    match drag_drop::register(hwnd, &window) {
+        Ok(()) => window.drop_registered.set(true),
+        Err(error) => diag::log(&format!("error: registering drop target: {error}")),
+    }
     diag::log(&format!(
         "window: open {} {}",
         window.number,
@@ -646,6 +657,22 @@ unsafe fn window_proc_inner(
             window.on_list_click(hwnd, wp, lp, msg == WM_LBUTTONDBLCLK);
             LRESULT(0)
         }
+        WM_MOUSEMOVE if wp.0 & 1 != 0 => {
+            window.on_list_drag(hwnd, lp);
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            window.finish_list_press(hwnd, true);
+            LRESULT(0)
+        }
+        WM_CANCELMODE => {
+            window.finish_list_press(hwnd, false);
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        WM_CAPTURECHANGED => {
+            window.drag_press.borrow_mut().take();
+            LRESULT(0)
+        }
         WM_MOUSEWHEEL => {
             window.on_wheel(hwnd, (wp.0 >> 16) as i16);
             LRESULT(0)
@@ -667,6 +694,9 @@ unsafe fn window_proc_inner(
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         },
         WM_DESTROY => {
+            if window.drop_registered.replace(false) {
+                let _ = windows::Win32::System::Ole::RevokeDragDrop(hwnd);
+            }
             window.view.borrow_mut().cancel(hwnd);
             if !window.edit.get().is_invalid() {
                 diag::log(&format!("window: close {}", window.number));

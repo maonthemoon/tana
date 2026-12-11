@@ -14,7 +14,7 @@ pub use report::{
     TransferProgress, TransferResult, UndoAction, UndoRecord, UndoStack, UndoUnavailable,
 };
 pub use transfer::{
-    drop_operation, Conflict, ConflictAnswer, PlannedItem, Source, TransferAction, TransferError,
+    drop_destination, drop_operation, Conflict, ConflictAnswer, PlannedItem, Source, TransferAction, TransferError,
     TransferPlan, TreeEntry, TreeKind,
 };
 

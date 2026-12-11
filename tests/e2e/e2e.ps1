@@ -16,6 +16,7 @@ $timePattern = '(?m)^\d{2}:\d{2}:\d{2}\.\d{3} '
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 public static class TanaE2E
 {
@@ -30,6 +31,77 @@ public static class TanaE2E
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam,
         IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
+    [DllImport("user32.dll")]
+    public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr window);
+    [DllImport("user32.dll")]
+    private static extern bool ClientToScreen(IntPtr window, ref Point point);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint count, Input[] inputs, int size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MouseInput { public int X, Y; public uint Data, Flags, Time; public IntPtr Extra; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KeyInput { public ushort Key, Scan; public uint Flags, Time; public IntPtr Extra; }
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputData
+    {
+        [FieldOffset(0)] public MouseInput Mouse;
+        [FieldOffset(0)] public KeyInput Key;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Input { public uint Type; public InputData Data; }
+
+    public static int[] ListPoint(IntPtr window, int row)
+    {
+        int dpi = (int)GetDpiForWindow(window);
+        int top = (64 * dpi + 48) / 96, height = (28 * dpi + 48) / 96;
+        var point = new Point { X = (80 * dpi + 48) / 96, Y = top + row * height + height / 2 };
+        if (dpi == 0 || !ClientToScreen(window, ref point)) throw new InvalidOperationException("ListPoint");
+        return new[] { point.X, point.Y };
+    }
+
+    private static void Send(Input input)
+    {
+        if (SendInput(1, new[] { input }, Marshal.SizeOf<Input>()) != 1)
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+    }
+
+    public static void SetCtrl(bool held)
+    {
+        var input = new Input { Type = 1 };
+        input.Data.Key = new KeyInput { Key = 0x11, Flags = held ? 0u : 2u };
+        Send(input);
+    }
+
+    public static void DragFile(int[] from, int[] to, int[] screen)
+    {
+        const uint move = 0xC001, leftDown = 2, leftUp = 4;
+        var mouse = new Input();
+        try
+        {
+            for (int step = 0; step <= 20; step++)
+            {
+                int x = from[0] + (to[0] - from[0]) * step / 20;
+                int y = from[1] + (to[1] - from[1]) * step / 20;
+                mouse.Data.Mouse = new MouseInput {
+                    X = (int)(((x - screen[0]) * 65536L + 32768) / screen[2]),
+                    Y = (int)(((y - screen[1]) * 65536L + 32768) / screen[3]),
+                    Flags = step == 0 ? move | leftDown : move,
+                };
+                Send(mouse);
+                if (step < 20) Thread.Sleep(25); // 途中の移動を別々の入力として送る.
+            }
+        }
+        finally
+        {
+            mouse.Data.Mouse.Flags = leftUp;
+            Send(mouse);
+        }
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct GuiThreadInfo
@@ -1153,6 +1225,85 @@ Invoke-Case "21 元に戻す" {
     Check "21 記録を使い切るとundo: emptyになる" (Wait-Until {
         (Get-CaseLog) -cmatch ($timePattern + 'undo: empty\r?$') -and
         (Get-CaseLog) -cmatch ($timePattern + 'status: 1 Nothing to undo\r?$')
+    })
+} $reset
+
+function Get-DragRows([string]$Folder) {
+    $pattern = $timePattern + 'view: \d+ ' + [regex]::Escape($Folder) + ' sort=[^\r\n]* rows=([^\r\n]*)\r?$'
+    $views = [regex]::Matches((Get-CaseLog), $pattern)
+    if ($views.Count -gt 0) { return $views[$views.Count - 1].Groups[1].Value }
+    return ""
+}
+
+Invoke-Case "22 窓の間でファイルをドラッグする" {
+    $fixture = Join-Path $env:TEMP "tana-e2e\drag-$PID"
+    $src = Join-Path $fixture "dsrc"
+    $dst = Join-Path $fixture "ddst"
+    $inner = Join-Path $dst "inner"
+    New-Item -ItemType Directory -Force -Path @($src, $inner) -ErrorAction Stop | Out-Null
+    foreach ($name in @("x.txt", "y.txt", "z.txt")) {
+        [IO.File]::WriteAllText((Join-Path $src $name), $name)
+    }
+    $ready = Start-ListingTana $src
+    Check "22 dsrcの窓を開く" $ready
+    if (-not $ready) { return }
+    Start-Process -FilePath (Resolve-Path $Exe).Path -ArgumentList ('"{0}"' -f $dst)
+    $ready = Wait-Until {
+        @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaWindow" }).Count -eq 2 -and
+        (Get-DragRows $src) -ceq 'x.txt|y.txt|z.txt' -and (Get-DragRows $dst) -ceq 'inner'
+    }
+    Check "22 dsrcとddstの一覧を読む" $ready
+    if (-not $ready) { return }
+
+    $left = Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaWindow" -and $_.Title -ceq "dsrc" }
+    $right = Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaWindow" -and $_.Title -ceq "ddst" }
+    $screen = [E2E]::VirtualScreen()
+    $width = [int][Math]::Floor(($screen[2] - 48) / 2)
+    $height = [Math]::Min(440, $screen[3] - 80)
+    $leftX = $screen[0] + 12
+    $top = $screen[1] + 24
+    $placed = $null -ne $left -and $null -ne $right -and
+        [TanaE2E]::SetWindowPos($left.Handle, [IntPtr]::Zero, $leftX, $top, $width, $height, 0x14) -and
+        [TanaE2E]::SetWindowPos($right.Handle, [IntPtr]::Zero, ($leftX + $width + 24), $top, $width, $height, 0x14)
+    Check "22 2つの窓を左右に並べる" $placed
+    if (-not $placed) { return }
+
+    $ready = Focus-TanaWindow $left
+    Check "22 dsrcを前面にする" $ready
+    if (-not $ready) { return }
+    $blank = [TanaE2E]::ListPoint($right.Handle, 5)
+    $dstPattern = [regex]::Escape($dst) + '\r?$'
+    [TanaE2E]::DragFile([TanaE2E]::ListPoint($left.Handle, 0), $blank, $screen)
+    $moved = Wait-Until {
+        (Get-CaseLog) -cmatch ($timePattern + 'drag: out 1 effect=move\r?$') -and
+        (Get-CaseLog) -cmatch ($timePattern + 'drop: 1 move -> ' + $dstPattern) -and
+        (Test-Path -LiteralPath (Join-Path $dst "x.txt") -PathType Leaf) -and
+        -not (Test-Path -LiteralPath (Join-Path $src "x.txt")) -and
+        (Get-DragRows $src) -ceq 'y.txt|z.txt'
+    }
+    Check "22 一覧の空いた所へx.txtを移動する" $moved
+    if (-not $moved) { return }
+
+    [TanaE2E]::SetCtrl($true)
+    try {
+        [TanaE2E]::DragFile([TanaE2E]::ListPoint($left.Handle, 0), $blank, $screen)
+        $copied = Wait-Until {
+            (Get-CaseLog) -cmatch ($timePattern + 'drop: 1 copy -> ' + $dstPattern) -and
+            (Test-Path -LiteralPath (Join-Path $src "y.txt") -PathType Leaf) -and
+            (Test-Path -LiteralPath (Join-Path $dst "y.txt") -PathType Leaf)
+        }
+    } finally {
+        [TanaE2E]::SetCtrl($false)
+    }
+    Check "22 Ctrlを押したままy.txtを運ぶと両方に残る" $copied
+    if (-not $copied) { return }
+
+    [TanaE2E]::DragFile([TanaE2E]::ListPoint($left.Handle, 1), [TanaE2E]::ListPoint($right.Handle, 0), $screen)
+    Check "22 innerの行に落としたz.txtはその中へ移る" (Wait-Until {
+        (Get-CaseLog) -cmatch ($timePattern + 'drop: 1 move -> ' + [regex]::Escape($inner) + '\r?$') -and
+        (Test-Path -LiteralPath (Join-Path $inner "z.txt") -PathType Leaf) -and
+        -not (Test-Path -LiteralPath (Join-Path $src "z.txt")) -and
+        -not (Test-Path -LiteralPath (Join-Path $dst "z.txt"))
     })
 } $reset
 

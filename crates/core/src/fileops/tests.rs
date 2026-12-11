@@ -267,6 +267,24 @@ fn drop_compares_drive_letters_and_unc_shares_with_modifier_overrides() {
 }
 
 #[test]
+fn drop_destination_depends_on_the_row_under_the_pointer() {
+    use crate::listing::{Attributes, Entry};
+    use std::path::Path;
+
+    let current = Path::new("ddst");
+    let rows = [
+        Entry { name: "inner".into(), modified: None, size: 0,
+            attributes: Attributes { directory: true, ..Attributes::default() } },
+        Entry { name: "x.txt".into(), modified: None, size: 1, attributes: Attributes::default() },
+    ];
+    assert_eq!(drop_destination(current, Some(0), &rows), Some(current.join("inner")));
+    assert_eq!(drop_destination(current, Some(1), &rows), Some(current.to_path_buf()));
+    assert_eq!(drop_destination(current, Some(5), &rows), Some(current.to_path_buf()));
+    assert_eq!(drop_destination(current, Some(0), &[] as &[Entry]), Some(current.to_path_buf()));
+    assert_eq!(drop_destination(current, None, &rows), None);
+}
+
+#[test]
 fn running_progress_formats_sizes_and_only_estimates_after_one_second() {
     let mut progress = TransferProgress {
         files_done: 2,

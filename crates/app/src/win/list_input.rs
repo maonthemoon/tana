@@ -1,17 +1,25 @@
 //! 一覧に対するキー, マウス, スクロールバーの操作.
 
-use super::{open_file, paint, show_hidden, toggle_hidden, Window};
+use super::{drag_out, open_file, paint, show_hidden, toggle_hidden, Window};
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tana_core::fileops::ClipboardCommand;
 use tana_core::listing::{ScrollPosition, SelectionAction};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Controls::SetScrollInfo;
+use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const WM_HIDDEN_CHANGED: u32 = WM_APP + 5;
+
+pub(super) struct DragPress {
+    x: i32,
+    y: i32,
+    path: PathBuf,
+    deferred_button: Option<WPARAM>,
+}
 
 enum Move {
     Up,
@@ -206,7 +214,7 @@ impl Window {
             self.last_click.take();
             return;
         }
-        let (index, name) = {
+        let (index, path, selected) = {
             let view = self.view.borrow();
             let Some(index) = layout.hit_row(x, y, view.scroll.top()) else {
                 self.last_click.take();
@@ -216,8 +224,9 @@ impl Window {
                 self.last_click.take();
                 return;
             };
-            (index, entry.name.clone())
+            (index, view.selected_path(entry), view.selection.contains(&entry.name))
         };
+        let name = path.file_name().unwrap_or_default().to_os_string();
         let action = if button.0 & 4 != 0 { // MK_SHIFT
             SelectionAction::ExtendTo(index)
         } else if button.0 & 8 != 0 { // MK_CONTROL
@@ -226,15 +235,65 @@ impl Window {
             SelectionAction::Select(index)
         };
         let single = action == SelectionAction::Select(index);
-        if double && single {
-            if self.last_click.take().as_ref() == Some(&name) {
-                self.view.borrow_mut().select_from_mouse(action);
-                self.refresh_list(hwnd);
-                self.open_focused(hwnd);
-            }
-        } else {
-            self.last_click.set(single.then_some(name));
+        if double && single && self.last_click.take().as_ref() == Some(&name) {
             self.view.borrow_mut().select_from_mouse(action);
+            self.refresh_list(hwnd);
+            self.open_focused(hwnd);
+            return;
+        }
+        self.last_click.set(single.then_some(name));
+        // 選択済みの行は, ボタンを離すまで複数選択を保ってドラッグできるようにする.
+        let defer = selected && button.0 & 4 == 0;
+        if !defer {
+            self.view.borrow_mut().select_from_mouse(action);
+            self.refresh_list(hwnd);
+        }
+        if self.view.borrow().selection.contains(path.file_name().unwrap_or_default()) {
+            self.drag_press.replace(Some(DragPress { x, y, path, deferred_button: defer.then_some(button) }));
+            SetCapture(hwnd);
+        }
+    }
+
+    pub unsafe fn on_list_drag(&self, hwnd: HWND, point: LPARAM) {
+        let x = point.0 as i16 as i32;
+        let y = (point.0 >> 16) as i16 as i32;
+        {
+            let press = self.drag_press.borrow();
+            let Some(press) = press.as_ref() else { return; };
+            let dpi = self.dpi.get();
+            if (x - press.x).abs() < GetSystemMetricsForDpi(SM_CXDRAG, dpi).max(1)
+                && (y - press.y).abs() < GetSystemMetricsForDpi(SM_CYDRAG, dpi).max(1)
+            {
+                return;
+            }
+        }
+        let Some(press) = self.drag_press.take() else { return; };
+        self.last_click.take();
+        let _ = ReleaseCapture();
+        let paths = {
+            let view = self.view.borrow();
+            let Some(name) = press.path.file_name() else { return; };
+            if press.path.parent() == Some(view.folder()) && view.selection.contains(name) {
+                view.selected_paths()
+            } else {
+                Vec::new()
+            }
+        };
+        drag_out::start(hwnd, paths);
+    }
+
+    pub unsafe fn finish_list_press(&self, hwnd: HWND, click: bool) {
+        let Some(press) = self.drag_press.take() else { return; };
+        if GetCapture() == hwnd {
+            let _ = ReleaseCapture();
+        }
+        let Some(button) = press.deferred_button.filter(|_| click) else { return; };
+        let mut view = self.view.borrow_mut();
+        if press.path.parent() != Some(view.folder()) { return; }
+        if let Some(index) = view.rows.iter().position(|row| Some(row.entry().name.as_os_str()) == press.path.file_name()) {
+            let action = if button.0 & 8 != 0 { SelectionAction::Toggle(index) } else { SelectionAction::Select(index) };
+            view.select_from_mouse(action);
+            drop(view);
             self.refresh_list(hwnd);
         }
     }

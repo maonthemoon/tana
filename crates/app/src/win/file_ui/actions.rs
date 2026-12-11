@@ -1,7 +1,7 @@
 //! ファイル操作の順番と, 裏から戻った結果の反映.
 
 use super::{clipboard, diag, fileops, Operations, Origin, Window, OPERATIONS, WINDOWS};
-use fileops::{Action, ActionResult, JobId, NameError};
+use fileops::{Action, ActionResult, Job, JobId, NameError};
 use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -20,6 +20,7 @@ pub(super) struct Actions {
 enum Request {
     File(Change),
     Paste(clipboard::Files, PathBuf),
+    Drop(Job),
     Undo,
 }
 
@@ -101,6 +102,10 @@ impl Change {
 }
 
 impl Operations {
+    pub(super) fn queue_drop_job(&mut self, origin: Origin, job: Job) {
+        self.actions.pending.push_back((origin, Request::Drop(job)));
+    }
+
     pub(super) unsafe fn queue_paste(&mut self, origin: Origin, files: clipboard::Files, destination: PathBuf) {
         self.actions.pending.push_back((origin, Request::Paste(files, destination)));
         self.advance_actions();
@@ -117,6 +122,10 @@ impl Operations {
                 Request::File(change) => change,
                 Request::Paste(files, destination) => {
                     self.paste(origin, files, destination);
+                    continue;
+                }
+                Request::Drop(job) => {
+                    self.drop_files(origin, job);
                     continue;
                 }
                 Request::Undo => match self.undo.pop() {
