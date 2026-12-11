@@ -20,7 +20,7 @@ enum Request {
     File(Change),
     Paste(clipboard::Files, PathBuf),
     Drop(Job),
-    Send(Job),
+    Send { job: Job, pocket: bool },
     Undo,
 }
 
@@ -48,7 +48,11 @@ impl Window {
     }
 
     pub unsafe fn queue_pane_transfer(&self, hwnd: HWND, job: Job) {
-        self.queue_file_action(hwnd, Request::Send(job));
+        self.queue_file_action(hwnd, Request::Send { job, pocket: false });
+    }
+
+    pub unsafe fn queue_pocket_transfer(&self, hwnd: HWND, job: Job) {
+        self.queue_file_action(hwnd, Request::Send { job, pocket: true });
     }
 
     pub unsafe fn rename_item(&self, hwnd: HWND, id: JobId, pair: PathPair) {
@@ -132,9 +136,9 @@ impl Operations {
                     self.drop_files(origin, job);
                     continue;
                 }
-                Request::Send(job) => {
+                Request::Send { job, pocket } => {
                     let action = if job.operation == tana_core::fileops::Operation::Copy { "copy" } else { "move" };
-                    self.start_transfer(origin, job, None, action);
+                    self.start_transfer(origin, job, None, action, pocket);
                     continue;
                 }
                 Request::Undo => match self.undo.pop_for(origin.pane) {
@@ -219,7 +223,7 @@ impl Operations {
                 }
                 self.undo.push_for(Some(origin.pane), UndoRecord { operation_id: result.id as u64, action: UndoAction::Recycle(result.moved) }, false);
             }
-            (Change::Undo(record), ActionResult::Undo(skipped)) => {
+            (Change::Undo(record), ActionResult::Undo { skipped, moved }) => {
                 let verb = match &record.action {
                     UndoAction::Copy { .. } => "copy",
                     UndoAction::Move { .. } => "move",
@@ -227,6 +231,9 @@ impl Operations {
                     UndoAction::Recycle(_) => "recycle",
                 };
                 diag::log(&format!("undo: {verb} {}", record.operation_id));
+                if matches!(&record.action, UndoAction::Move { .. }) {
+                    super::super::pocket::moved(&moved, &[]);
+                }
                 origin.status(record.action.completion_text(skipped));
                 refresh_undo_folders(&record.action);
             }

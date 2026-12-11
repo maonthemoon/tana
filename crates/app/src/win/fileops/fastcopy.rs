@@ -581,7 +581,7 @@ impl<'a> Execution<'a> {
         self.outcome.moved.retain(|pair| Path::new(&pair.source).ancestors().skip(1)
             .all(|parent| !self.moved_dirs.contains(parent)));
         self.outcome.created.retain(|path| !self.moved_dir_targets.contains(path));
-        self.outcome.removed_folders.reverse();
+        self.outcome.merged_folders.reverse();
         for (top, item) in self.tops.into_iter().zip(items) {
             if top.failed {
                 self.outcome.summary.failed += 1;
@@ -634,7 +634,7 @@ impl<'a> Execution<'a> {
                     self.moved_dir_targets.insert(target.to_owned());
                     self.outcome.moved.push(dir.paths);
                 } else {
-                    self.outcome.removed_folders.push(source.to_owned());
+                    self.outcome.merged_folders.push(dir.paths);
                 }
             }
             Err(error) if error.raw_os_error() == Some(ERROR_DIR_NOT_EMPTY.0 as i32) => (),

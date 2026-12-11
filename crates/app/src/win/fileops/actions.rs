@@ -20,7 +20,7 @@ pub enum ActionResult {
     Rename(Result<(), native::NameError>),
     NewFolder(Result<PathBuf, String>),
     Recycle(recycle::RecycleResult),
-    Undo(usize),
+    Undo { skipped: usize, moved: Vec<tana_core::fileops::PathPair> },
 }
 
 pub fn start_action(action: Action, sink: HWND) -> io::Result<Receiver<ActionResult>> {
@@ -48,7 +48,10 @@ pub fn start_action(action: Action, sink: HWND) -> io::Result<Receiver<ActionRes
                         Path::new(&pair.source), Path::new(&pair.destination),
                     )),
                     Action::NewFolder(folder) => ActionResult::NewFolder(create_folder(&folder)),
-                    Action::Undo(action) => ActionResult::Undo(undo(id, &action)),
+                    Action::Undo(action) => {
+                        let (skipped, moved) = undo(id, &action);
+                        ActionResult::Undo { skipped, moved }
+                    }
                     Action::Recycle { .. } => unreachable!(),
                 };
                 finish(id, result);
@@ -75,23 +78,25 @@ fn create_folder(folder: &Path) -> Result<PathBuf, String> {
     }
 }
 
-fn undo(id: JobId, action: &UndoAction) -> usize {
+fn undo(id: JobId, action: &UndoAction) -> (usize, Vec<tana_core::fileops::PathPair>) {
     match action {
         UndoAction::Copy { destination, created } => {
             let paths: Vec<_> = created.iter().map(PathBuf::from).collect();
-            paths.len() - recycle::recycle(id, &paths, Path::new(destination)).moved.len()
+            (paths.len() - recycle::recycle(id, &paths, Path::new(destination)).moved.len(), Vec::new())
         }
         UndoAction::Move { entries, removed_folders } => {
             // 合わせたフォルダーは親から作り, その下に移動した項目を戻す.
             let folders_skipped = removed_folders.iter()
                 .filter(|folder| std::fs::create_dir_all(read_folder::long_path(Path::new(folder))).is_err())
                 .count();
-            let entries_skipped = entries.iter().filter(|pair| !fastcopy::undo_move(id, pair)).count();
-            folders_skipped + entries_skipped
+            let moved: Vec<_> = entries.iter().filter(|pair| fastcopy::undo_move(id, pair))
+                .map(|pair| tana_core::fileops::PathPair { source: pair.destination.clone(), destination: pair.source.clone() }).collect();
+            let entries_skipped = entries.len() - moved.len();
+            (folders_skipped + entries_skipped, moved)
         }
-        UndoAction::Rename(pair) => usize::from(native::rename(
+        UndoAction::Rename(pair) => (usize::from(native::rename(
             Path::new(&pair.destination), Path::new(&pair.source),
-        ).is_err()),
-        UndoAction::Recycle(entries) => recycle::restore_moved(entries).skipped,
+        ).is_err()), Vec::new()),
+        UndoAction::Recycle(entries) => (recycle::restore_moved(entries).skipped, Vec::new()),
     }
 }

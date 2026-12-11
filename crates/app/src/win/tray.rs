@@ -188,7 +188,7 @@ unsafe fn window_proc_inner(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
         WM_HANDOVER => {
             for request in state.requests.try_iter() {
-                let opened = super::log_open_result(request.target.and_then(super::open_target));
+                let opened = super::log_open_result(request.target.and_then(super::handle_launch));
                 let _ = request.reply.send(opened);
             }
         }
@@ -198,6 +198,7 @@ unsafe fn window_proc_inner(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         super::icons::WM_ICONS_READY => super::redraw_icons(),
         super::dict::WM_DICT_READY => super::refresh_filters(),
         super::favorites::WM_CONFIG_READY => super::favorites::receive(),
+        super::pocket::WM_POCKET_READY => super::pocket::receive(),
         WM_CLOSE => PostQuitMessage(0),
         WM_ENDSESSION if wp.0 != 0 => PostQuitMessage(0),
         WM_DESTROY => {

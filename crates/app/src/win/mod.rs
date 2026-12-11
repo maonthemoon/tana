@@ -24,6 +24,7 @@ mod open_file;
 mod operation_windows;
 mod paint;
 mod panes;
+mod pocket;
 mod read_folder;
 mod rename_ui;
 mod single_instance;
@@ -43,7 +44,7 @@ use std::time::{Duration, Instant};
 use folder_view::{FolderView, HIGHLIGHT_TIMER, LOADING_TIMER, READ_TIMER};
 use panes::{pane_from_control, pane_handles};
 use read_folder::WM_FOLDER_READ;
-use tana_core::launch::{starts_with_favorites, target_from_args_with, LaunchTarget};
+use tana_core::launch::{command_from_args, starts_with_favorites, target_from_args_with, Command, LaunchTarget};
 use tana_core::placement::{initial_window_rect, Rect};
 use windows::core::{w, Error, PCWSTR, Result};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -92,6 +93,7 @@ struct Window {
     split: Cell<Option<panes::Split>>,
     active_right: Cell<bool>,
     pocket: Cell<bool>,
+    pocket_view: RefCell<pocket::View>,
     chooser: RefCell<Option<panes::Chooser>>,
     show_hidden: Cell<bool>,
     view: RefCell<FolderView>,
@@ -121,6 +123,11 @@ struct Window {
 pub struct Opening {
     pub target: LaunchTarget,
     pub favorites: bool,
+}
+
+pub enum LaunchRequest {
+    Open(Opening),
+    Pocket(Vec<PathBuf>),
 }
 
 impl Drop for Window {
@@ -167,7 +174,7 @@ pub fn run() {
 
 unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Launch) -> Result<()> {
     let _ole = drag_drop::Ole::initialize()?;
-    let opening = launch_target(&launch)?;
+    let request = launch_request(&launch)?;
     SHOW_HIDDEN.set(false);
     let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     let instance = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -190,11 +197,12 @@ unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Laun
     let (requests, incoming) = std::sync::mpsc::channel();
     let tray = tray::Tray::new(instance, incoming)?;
     file_ui::initialize(tray.hwnd).map_err(Error::from)?;
+    pocket::start(tray.hwnd).map_err(Error::from)?;
     icons::initialize(tray.hwnd);
     favorites::start(tray.hwnd);
     handover::serve(primary, tray.hwnd, requests)?;
     ui_watch::start();
-    create_window(opening)?;
+    handle_launch(request)?;
     dict::start(tray.hwnd);
     let result = message_loop();
     let windows = WINDOWS.with(|windows| windows.borrow().clone());
@@ -236,10 +244,27 @@ fn full_path(path: &std::path::Path) -> Result<PathBuf> {
     Ok(PathBuf::from(std::ffi::OsString::from_wide(&output)))
 }
 
-fn forwarded_target(launch: handover::Launch) -> Result<Opening> {
+fn launch_request(launch: &handover::Launch) -> Result<LaunchRequest> {
+    match command_from_args(&launch.args, &launch.cwd) {
+        Command::Pocket(paths) => Ok(LaunchRequest::Pocket(paths)),
+        _ => launch_target(launch).map(LaunchRequest::Open),
+    }
+}
+
+fn forwarded_target(launch: handover::Launch) -> Result<LaunchRequest> {
     let args: Vec<_> = launch.args.iter().map(|arg| arg.to_string_lossy()).collect();
     diag::log(&format!("handover: {}", args.join(" ")));
-    launch_target(&launch)
+    launch_request(&launch)
+}
+
+fn handle_launch(request: LaunchRequest) -> Result<()> {
+    match request {
+        LaunchRequest::Open(opening) => open_target(opening),
+        LaunchRequest::Pocket(paths) => {
+            pocket::import(paths);
+            Ok(())
+        }
+    }
 }
 
 /// 窓がないときにトレイから開くときと, トレイの`New window`. Downloadsを左の欄を出して開く(F72).
@@ -413,7 +438,7 @@ unsafe fn handle_window_shortcut(msg: &MSG) -> bool {
         }
     }
     if window.pocket.get() {
-        return false;
+        return window.pocket_key(hwnd, msg);
     }
     window.dropdown_key(hwnd, msg)
         || (window.has_visible_folder() || msg.hwnd == window.edit.get()) && window.on_list_key(hwnd, msg)
@@ -748,7 +773,7 @@ unsafe fn window_proc_inner(
             LRESULT(0)
         }
         watch_folder::WM_FOLDER_WATCH if lp.0 as usize == window.pane_id => {
-            let page = window.list_layout(hwnd).page;
+            let page = window.folder_layout(hwnd).page;
             if window.view.borrow_mut().watch_message(hwnd, wp.0, window.pane_id, window.number, window.show_hidden.get(), page) {
                 window.refresh_list(hwnd);
             }
@@ -760,7 +785,7 @@ unsafe fn window_proc_inner(
             LRESULT(0)
         }
         WM_TIMER if wp.0 == READ_TIMER => {
-            let page = window.list_layout(hwnd).page;
+            let page = window.folder_layout(hwnd).page;
             if window.view.borrow_mut().receive(hwnd, window.pane_id, window.number, window.show_hidden.get(), page) {
                 window.refresh_list(hwnd);
             }
@@ -812,7 +837,9 @@ unsafe fn window_proc_inner(
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             window.cancel_context_menu(hwnd);
             let (x, y) = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
-            if !window.split_click(hwnd, x, y) && !window.favorites_click(hwnd, x, y)
+            if window.pocket.get() {
+                window.pocket_click(hwnd, wp, x, y);
+            } else if !window.split_click(hwnd, x, y) && !window.favorites_click(hwnd, x, y)
                 && window.has_visible_folder() {
                 window.on_list_click(hwnd, wp, lp, msg == WM_LBUTTONDBLCLK);
             }
@@ -901,6 +928,7 @@ impl Window {
             split: Cell::default(),
             active_right: Cell::default(),
             pocket: Cell::default(),
+            pocket_view: RefCell::default(),
             chooser: RefCell::default(),
             show_hidden: Cell::new(SHOW_HIDDEN.get()),
             view: RefCell::new(view),
@@ -927,6 +955,9 @@ impl Window {
     }
 
     unsafe fn show_file_status(&self, hwnd: HWND, text: String) {
+        if self.e2e && !self.has_visible_folder() {
+            diag::log(&format!("status: {} {text}", self.number));
+        }
         {
             let mut view = self.view.borrow_mut();
             view.address_error = None;

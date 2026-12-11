@@ -66,7 +66,7 @@ pub struct Outcome {
     pub created: Vec<PathBuf>,
     pub moved: Vec<PathPair>,
     /// フォルダーを合わせた移動を元に戻す場合, 先に元の親フォルダーを作れるようにする.
-    pub removed_folders: Vec<PathBuf>,
+    pub merged_folders: Vec<PathPair>,
 }
 
 /// WM_FILE_OPERATIONのWPARAMはジョブ番号. UIは対応するeventsをtry_recvで読む.

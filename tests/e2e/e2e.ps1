@@ -1763,4 +1763,281 @@ folders = ['$right', '$right2']
     })
 } $reset
 
+Invoke-Case "27 ポケット" {
+    $fixture = Join-Path $env:TEMP "tana-e2e\pocket-$PID"
+    $p1 = Join-Path $fixture "p1"
+    $p2 = Join-Path $fixture "p2"
+    $p3 = Join-Path $fixture "p3"
+    $p4 = Join-Path $fixture "p4"
+    $sub = Join-Path $p1 "sub"
+    $appData = Join-Path $fixture "appdata"
+    $configDir = Join-Path $appData "Tana"
+    New-Item -ItemType Directory -Force -Path @($sub, $p2, $p3, $p4, $configDir) -ErrorAction Stop | Out-Null
+    $x = Join-Path $p1 "x.txt"
+    $y = Join-Path $p1 "y.txt"
+    [IO.File]::WriteAllText($x, "x")
+    [IO.File]::WriteAllText($y, "y")
+    [IO.File]::WriteAllText((Join-Path $sub "z.txt"), "z")
+    [IO.File]::WriteAllText((Join-Path $configDir "config.toml"), @"
+[favorites]
+folders = ['$p2']
+"@)
+    $previousAppData = $env:APPDATA
+    try {
+        $env:APPDATA = $appData
+        $focused = Start-ListingTana $p1 "x.txt"
+    } finally {
+        $env:APPDATA = $previousAppData
+    }
+    $selected = $focused -and (Wait-Until { (Get-ListingView) -cmatch ' sel=x\.txt rows=sub\|x\.txt\|y\.txt$' })
+    Check "27 p1の窓が前面にありx.txtを選んでいる" $selected
+    if (-not $selected) { return }
+    $window = @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaWindow" })[0]
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.P, $VK.Ctrl)
+    $added = Wait-Until { (Get-LogFrom $offset) -cmatch ($timePattern + 'pocket: add 1 dup=0 total=1\r?$') }
+    Check "27 Ctrl+Pでx.txtを入れる" $added
+    if (-not $added) { return }
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.P, $VK.Ctrl)
+    $duplicate = Wait-Until {
+        $lines = Get-LogFrom $offset
+        $lines -cmatch ($timePattern + 'pocket: add 0 dup=1 total=1\r?$') -and
+        $lines -cmatch ($timePattern + 'status: 1 Already in Pocket\r?$')
+    }
+    Check "27 同じx.txtを入れると件数は変わらず帯にAlready in Pocketが出る" $duplicate
+    if (-not $duplicate) { return }
+
+    [E2E]::Press(0x24) # Home
+    $selected = Wait-Until { (Get-ListingView) -cmatch ' sel=sub rows=' }
+    Check "27 フォルダーsubを選ぶ" $selected
+    if (-not $selected) { return }
+    [E2E]::Press($VK.P, $VK.Ctrl)
+    $added = Wait-Until { (Get-CaseLog) -cmatch ($timePattern + 'pocket: add 1 dup=0 total=2\r?$') }
+    Check "27 Ctrl+Pでsubを入れる" $added
+    if (-not $added) { return }
+
+    [E2E]::Press(0x23) # End
+    $selected = Wait-Until { (Get-ListingView) -cmatch ' sel=y\.txt rows=' }
+    Check "27 y.txtを選ぶ" $selected
+    if (-not $selected) { return }
+    $checkOffset = Get-LogEnd
+    [E2E]::Press($VK.P, $VK.Ctrl)
+    $added = Wait-Until {
+        $lines = Get-LogFrom $checkOffset
+        $lines -cmatch ($timePattern + 'pocket: add 1 dup=0 total=3\r?$')
+    }
+    Check "27 Ctrl+Pでy.txtを入れる" $added
+    if (-not $added) { return }
+    $checked = Wait-Until { (Get-LogFrom $checkOffset) -cmatch ($timePattern + 'pocket: check complete ' + [regex]::Escape($y) + '\r?$') }
+    Check "27 y.txtを入れた後の確認が終わる" $checked
+    if (-not $checked) { return }
+    Remove-Item -LiteralPath $y -ErrorAction Stop
+
+    $opened = Open-TransferFolder $p3 $window
+    Check "27 左に空のp3を開く" $opened
+    if (-not $opened) { return }
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Tab)
+    $chooser = Wait-Until { (Get-LogFrom $offset) -cmatch ($timePattern + 'favs: show right p2\r?$') }
+    Check "27 Tabで右にFavoritesのp2を出す" $chooser
+    if (-not $chooser) { return }
+    [E2E]::Press($VK.Enter)
+    $opened = Wait-Until { (Get-LogFrom $offset) -cmatch ($timePattern + 'pane: right ' + [regex]::Escape($p2) + '\r?$') }
+    Check "27 Enterで右にp2を開く" $opened
+    if (-not $opened) { return }
+
+    $offset = Get-LogEnd
+    $clearPattern = $timePattern + 'pane: buttons [^\r\n]+ clear=(-?\d+),(-?\d+),(-?\d+),(-?\d+)\r?$'
+    $missingOffset = Get-LogEnd
+    [E2E]::Press($VK.Tab, $VK.Ctrl)
+    $missing = Wait-Until {
+        $lines = Get-LogFrom $offset
+        (Get-LogFrom $missingOffset) -cmatch ($timePattern + 'pocket: missing ' + [regex]::Escape($y) + ' 1\r?$') -and
+        $lines -cmatch ($timePattern + 'view: pocket rows=x\.txt\|sub\|y\.txt missing=y\.txt\r?$') -and
+        $lines -cmatch $clearPattern
+    }
+    Check "27 Pocketを出すと元から消したy.txtにNot foundの印が付く" $missing
+    if (-not $missing) { return }
+    $clear = [regex]::Match((Get-LogFrom $offset), $clearPattern)
+    Save-Screen "27_pocket_missing" | Out-Null
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.A, $VK.Ctrl)
+    [E2E]::Press($VK.Left, $VK.Ctrl)
+    $copied = Wait-Until {
+        $lines = Get-LogFrom $offset
+        $lines -cmatch ($timePattern + 'pocket: paste 2 copy -> ' + [regex]::Escape($p3) + '\r?$') -and
+        $lines -cmatch ($timePattern + 'op: done \d+ copy ok=2 replaced=0 skipped=0 failed=0 canceled=0\r?$') -and
+        (Test-Path -LiteralPath (Join-Path $p3 "x.txt") -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $p3 "sub\z.txt") -PathType Leaf)
+    }
+    Check "27 Ctrl+AとCtrl+←でx.txtとsubの中身をp3へコピーしy.txtを飛ばす" (
+        $copied -and -not (Test-Path -LiteralPath (Join-Path $p3 "y.txt"))
+    )
+    if (-not $copied) { return }
+
+    [E2E]::Press($VK.Tab)
+    $opened = Open-TransferFolder $p2 $window
+    Check "27 左にp2を開く" $opened
+    if (-not $opened) { return }
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Tab)
+    $rightFocused = Wait-Until { (Get-LogFrom $offset) -cmatch ($timePattern + 'pane: focus right\r?$') }
+    Check "27 ポケットにフォーカスを戻す" $rightFocused
+    if (-not $rightFocused) { return }
+    [E2E]::Press(0x24) # Home. 最初に入れたx.txtを選ぶ.
+    [E2E]::Press($VK.Left, $VK.Ctrl, $VK.Shift)
+    $movedX = Join-Path $p2 "x.txt"
+    $movePattern = $timePattern + 'pocket: moved ' + [regex]::Escape($x) + ' -> ' + [regex]::Escape($movedX) + '\r?$'
+    $moved = Wait-Until {
+        $lines = Get-LogFrom $offset
+        $move = [regex]::Match($lines, $movePattern)
+        $move.Success -and
+        $lines.Substring($move.Index + $move.Length) -cmatch ($timePattern + 'view: pocket rows=x\.txt\|sub\|y\.txt missing=y\.txt\r?$') -and
+        (Test-Path -LiteralPath $movedX -PathType Leaf) -and -not (Test-Path -LiteralPath $x)
+    }
+    Check "27 Ctrl+Shift+←でx.txtをp2へ移しPocketも移動先を指す" $moved
+    if (-not $moved) { return }
+    Save-Screen "27_pocket_moved" | Out-Null
+
+    [E2E]::Press($VK.Tab)
+    $opened = Open-TransferFolder $p4 $window
+    Check "27 左に空のp4を開く" $opened
+    if (-not $opened) { return }
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.V, $VK.Ctrl, $VK.Shift)
+    $copied = Wait-Until {
+        $lines = Get-LogFrom $offset
+        $lines -cmatch ($timePattern + 'pocket: paste 2 copy -> ' + [regex]::Escape($p4) + '\r?$') -and
+        $lines -cmatch ($timePattern + 'op: done \d+ copy ok=2 replaced=0 skipped=0 failed=0 canceled=0\r?$') -and
+        (Test-Path -LiteralPath (Join-Path $p4 "x.txt") -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $p4 "sub\z.txt") -PathType Leaf)
+    }
+    Check "27 Ctrl+Shift+Vで移動後のx.txtとsubの中身をp4へコピーする" (
+        $copied -and -not (Test-Path -LiteralPath (Join-Path $p4 "y.txt"))
+    )
+    if (-not $copied) { return }
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Tab)
+    $rightFocused = Wait-Until { (Get-LogFrom $offset) -cmatch ($timePattern + 'pane: focus right\r?$') }
+    Check "27 Delを送る前にポケットにフォーカスを戻す" $rightFocused
+    if (-not $rightFocused) { return }
+    [E2E]::Press(0x24) # Home
+    [E2E]::Press($VK.Delete)
+    $removed = Wait-Until { (Get-LogFrom $offset) -cmatch ($timePattern + 'pocket: remove 1 total=2\r?$') }
+    Check "27 Delでx.txtをPocketから外しファイルは残す" ($removed -and (Test-Path -LiteralPath $movedX -PathType Leaf))
+    if (-not $removed) { return }
+
+    $clearX = [int](([int]$clear.Groups[1].Value + [int]$clear.Groups[3].Value) / 2)
+    $clearY = [int](([int]$clear.Groups[2].Value + [int]$clear.Groups[4].Value) / 2)
+    $offset = Get-LogEnd
+    [E2E]::Click($clearX, $clearY, $false)
+    Check "27 Clearで確かめずにすべて外す" (Wait-Until {
+        $lines = Get-LogFrom $offset
+        $lines -cmatch ($timePattern + 'pocket: clear\r?$') -and
+        $lines -cmatch ($timePattern + 'view: pocket rows= missing=\r?$')
+    })
+} $reset
+
+Invoke-Case "28 hikidashiからポケットへ受け取る" {
+    $fixture = Join-Path $env:TEMP "tana-e2e\pocket-handover-$PID"
+    $appData = Join-Path $fixture "appdata"
+    $configDir = Join-Path $appData "Tana"
+    New-Item -ItemType Directory -Force -Path $configDir -ErrorAction Stop | Out-Null
+    $paths = @(1..5 | ForEach-Object {
+        $path = Join-Path $fixture "q$_.txt"
+        [IO.File]::WriteAllText($path, "q$_")
+        $path
+    })
+    $config = Join-Path $configDir "config.toml"
+    [IO.File]::WriteAllText($config, '[general]' + "`n" + 'language = "en"')
+    $previousAppData = $env:APPDATA
+    try {
+        $env:APPDATA = $appData
+        $focused = Start-ListingTana $fixture "q1.txt"
+    } finally {
+        $env:APPDATA = $previousAppData
+    }
+    Check "28 最初の窓が前面にある" $focused
+    if (-not $focused) { return }
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.W, $VK.Ctrl)
+    $closed = Wait-Until {
+        @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaWindow" }).Count -eq 0 -and
+        (Get-LogFrom $offset) -cmatch ($timePattern + 'window: close 1\r?$')
+    }
+    Check "28 窓をすべて閉じてもトレイに残る" ($closed -and -not $script:E2EProc.HasExited)
+    if (-not $closed -or $script:E2EProc.HasExited) { return }
+
+    $exePath = (Resolve-Path $Exe).Path
+    $offset = Get-LogEnd
+    $arguments = @('--pocket') + @($paths[0..2] | ForEach-Object { '"{0}"' -f $_ })
+    $second = Start-Process -FilePath $exePath -ArgumentList $arguments -PassThru
+    $english = Wait-Until {
+        $lines = Get-LogFrom $offset
+        $windows = @(Get-AppWindows)
+        $second.HasExited -and $second.ExitCode -eq 0 -and
+        $lines -cmatch ($timePattern + 'pocket: add 3 dup=0 total=3\r?$') -and
+        $lines -cmatch ($timePattern + 'toast: pocket en 3\r?$') -and
+        $lines -cnotmatch ($timePattern + 'window: open ') -and
+        @($windows | Where-Object { $_.ClassName -ceq "TanaWindow" }).Count -eq 0 -and
+        @($windows | Where-Object { $_.ClassName -ceq "TanaTransferToast" -and -not $_.Foreground }).Count -eq 1
+    }
+    Check "28 3件を入れ棚の窓は開かず英語の知らせが出る" $english
+    if (-not $english) { return }
+    Save-Screen "28_pocket_toast_en" | Out-Null
+    $expired = Wait-Until { @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaTransferToast" }).Count -eq 0 }
+    Check "28 英語の知らせが消える" $expired
+    if (-not $expired) { return }
+
+    [IO.File]::WriteAllText($config, '[general]' + "`n" + 'language = "ja"')
+    $offset = Get-LogEnd
+    $second = Start-Process -FilePath $exePath -ArgumentList @('--pocket', ('"{0}"' -f $paths[3])) -PassThru
+    $japanese = Wait-Until {
+        $lines = Get-LogFrom $offset
+        $windows = @(Get-AppWindows)
+        $second.HasExited -and $second.ExitCode -eq 0 -and
+        $lines -cmatch ($timePattern + 'pocket: add 1 dup=0 total=4\r?$') -and
+        $lines -cmatch ($timePattern + 'toast: pocket ja 1\r?$') -and
+        $lines -cnotmatch ($timePattern + 'window: open ') -and
+        @($windows | Where-Object { $_.ClassName -ceq "TanaWindow" }).Count -eq 0 -and
+        @($windows | Where-Object { $_.ClassName -ceq "TanaTransferToast" -and -not $_.Foreground }).Count -eq 1
+    }
+    Check "28 設定を日本語に直して1件入れると日本語の知らせが出る" $japanese
+    if (-not $japanese) { return }
+    Save-Screen "28_pocket_toast_ja" | Out-Null
+    $expired = Wait-Until { @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaTransferToast" }).Count -eq 0 }
+    Check "28 日本語の知らせが消える" $expired
+    if (-not $expired) { return }
+
+    $second = Start-Process -FilePath $exePath -ArgumentList ('"{0}"' -f $fixture) -PassThru
+    $opened = Wait-Until {
+        $second.HasExited -and $second.ExitCode -eq 0 -and
+        @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaWindow" }).Count -eq 1
+    }
+    Check "28 トレイに残った棚の窓を1つ開く" $opened
+    if (-not $opened) { return }
+    $offset = Get-LogEnd
+    $second = Start-Process -FilePath $exePath -ArgumentList @('--pocket', ('"{0}"' -f $paths[4])) -PassThru
+    $banner = Wait-Until {
+        $lines = Get-LogFrom $offset
+        $second.HasExited -and $second.ExitCode -eq 0 -and
+        $lines -cmatch ($timePattern + 'pocket: add 1 dup=0 total=5\r?$') -and
+        $lines -cmatch ($timePattern + 'status: \d+ Added q5\.txt to Pocket \(5\)\r?$') -and
+        $lines -cmatch ($timePattern + 'pocket: notice band\r?$')
+    }
+    Check "28 窓があれば5件目を入れたことを帯に出す" $banner
+    if (-not $banner) { return }
+    Check "28 窓があるときは知らせや新しい窓を出さない" (
+        (Get-LogFrom $offset) -cnotmatch ($timePattern + '(toast:|window: open )') -and
+        @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaWindow" }).Count -eq 1 -and
+        @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaTransferToast" }).Count -eq 0
+    )
+} $reset
+
 Complete-E2E -Logs @($log)

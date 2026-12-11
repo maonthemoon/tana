@@ -135,12 +135,20 @@ pub struct Layout {
 
 impl Layout {
     pub fn new(client: RECT, dpi: u32, count: usize, filtering: bool, left: i32, status_bar: bool) -> Self {
+        Self::with_row_height(client, dpi, count, filtering, left, status_bar, 28)
+    }
+
+    pub(super) fn pocket(client: RECT, dpi: u32, count: usize) -> Self {
+        Self::with_row_height(client, dpi, count, false, 0, false, 40)
+    }
+
+    fn with_row_height(client: RECT, dpi: u32, count: usize, filtering: bool, left: i32, status_bar: bool, row_height: i32) -> Self {
         let s = |px| scale(px, dpi);
         let filter_height = if filtering { 32 } else { 0 };
         let header_top = s(40 + filter_height);
         let rows_top = s(64 + filter_height);
         let status_top = (client.bottom - if status_bar { s(28) } else { 0 }).max(0);
-        let row_height = s(28).max(1);
+        let row_height = s(row_height).max(1);
         let page = ((status_top - rows_top).max(0) / row_height).max(1) as usize;
         let scrollbar = count > page && status_top > rows_top;
         let bar_width = if scrollbar {
@@ -255,17 +263,19 @@ unsafe fn draw(hdc: HDC, window_client: RECT, hwnd: HWND, pane: &Window) {
     if !is_right {
         draw_star(hdc, star_rect(left, dpi), dpi, side.star_on);
     }
-    if !pane.pocket.get() {
-        let border = if !is_right && pane.right_handle().is_invalid() {
-            colors.border
-        } else if is_right == pane.right_is_active() {
-            if super::theme::is_dark() { colors.text_tertiary } else { 0xB8B4AA }
-        } else {
-            colors.border_faint
-        };
-        draw_field_frame(hdc, path_rect(left, client.right, dpi, !is_right), dpi, border);
-    }
-    if !pane.has_visible_folder() {
+    let border = if !is_right && pane.right_handle().is_invalid() {
+        colors.border
+    } else if is_right == pane.right_is_active() {
+        if super::theme::is_dark() { colors.text_tertiary } else { 0xB8B4AA }
+    } else {
+        colors.border_faint
+    };
+    let frame = path_rect(left, client.right, dpi, !is_right);
+    draw_field_frame(hdc, frame, dpi, border);
+    if pane.pocket.get() {
+        draw_text(hdc, "Pocket", colors.text, RECT { left: frame.left + s(9), ..frame }, DT_LEFT);
+        draw_pocket(hdc, client, dpi, pane);
+    } else if !pane.has_visible_folder() {
         pane.draw_right_content(hwnd, hdc);
     } else {
         draw_listing(hdc, client, dpi, &view, &layout, pane.show_hidden.get());
@@ -282,6 +292,89 @@ unsafe fn draw(hdc: HDC, window_client: RECT, hwnd: HWND, pane: &Window) {
             if pane.right_handle().is_invalid() { DT_LEFT | DT_END_ELLIPSIS } else { DT_LEFT });
     }
     SelectObject(hdc, old_font);
+}
+
+unsafe fn draw_pocket(hdc: HDC, client: RECT, dpi: u32, pane: &Window) {
+    let s = |px| scale(px, dpi);
+    let c = pal();
+    let view = pane.pocket_view.borrow();
+    super::pocket::with_items(|items| {
+        let layout = Layout::pocket(client, dpi, items.len());
+        let header = RECT { left: s(44), top: layout.header_top, right: layout.list_right, bottom: layout.rows_top };
+        draw_text(hdc, "Name", c.text, header, DT_LEFT);
+        fill(hdc, &RECT { left: 0, top: layout.rows_top - s(1).max(1), ..header }, c.border_faint);
+        let saved = SaveDC(hdc);
+        IntersectClipRect(hdc, 0, layout.rows_top, layout.list_right, layout.status_top);
+        if items.is_empty() {
+            draw_small(hdc, dpi, || draw_text(hdc,
+                "Pocket is empty. Press Ctrl+P on a file to add it.", c.text_tertiary,
+                RECT { left: s(14), right: layout.list_right - s(14), top: layout.rows_top, bottom: layout.rows_top + s(40) },
+                DT_LEFT | DT_END_ELLIPSIS));
+        }
+        for (offset, item) in items.iter().skip(view.scroll.top()).take(layout.page + 1).enumerate() {
+            let top = layout.rows_top + offset as i32 * layout.row_height;
+            let row = RECT { left: 0, top, right: layout.list_right, bottom: top + layout.row_height };
+            if view.selection.contains(&item.path) {
+                fill(hdc, &row, c.selected);
+                fill(hdc, &RECT { left: s(4), right: s(7), top: top + s(6), bottom: row.bottom - s(6) }, c.accent);
+            }
+            let size = s(20);
+            let draw_icon = |dc, x, y| {
+                if item.folder {
+                    icons::draw_folder(dc, x, y, size);
+                } else {
+                    icons::draw_file(dc, &item.path, x, y, size);
+                }
+            };
+            let icon_x = s(14);
+            let icon_y = top + (layout.row_height - size) / 2;
+            if item.missing {
+                dimmed_icon(hdc, icon_x, icon_y, size, draw_icon);
+            } else {
+                draw_icon(hdc, icon_x, icon_y);
+            }
+            let name = item.name();
+            let mut title = RECT { left: s(44), right: row.right - s(14), top: top + s(3), bottom: top + s(22) };
+            if item.missing {
+                let name_width = text_width(hdc, &name);
+                draw_small(hdc, dpi, || {
+                    let warning = "Not found";
+                    let warning_x = (title.left + name_width + s(6))
+                        .min(title.right - text_width(hdc, warning));
+                    let color = if super::theme::is_dark() { 0xE08E8E } else { 0xAA3333 };
+                    draw_text(hdc, warning, color, RECT { left: warning_x.max(title.left), ..title }, DT_LEFT | DT_END_ELLIPSIS);
+                    title.right = warning_x - s(6);
+                });
+            }
+            draw_text(hdc, &name, if item.missing { c.text_tertiary } else { c.text }, title, DT_LEFT | DT_END_ELLIPSIS);
+            draw_small(hdc, dpi, || draw_text(hdc, &item.subtitle(), c.text_tertiary,
+                RECT { left: s(44), right: row.right - s(14), top: top + s(20), bottom: top + s(36) },
+                DT_LEFT | DT_END_ELLIPSIS));
+        }
+        let _ = RestoreDC(hdc, saved);
+        if pane.e2e {
+            let names = items.iter().map(|item| item.name()).collect::<Vec<_>>().join("|");
+            let missing = items.iter().filter(|item| item.missing).map(|item| item.name()).collect::<Vec<_>>().join("|");
+            super::diag::log(&format!("view: pocket rows={names} missing={missing}"));
+        }
+    });
+}
+
+unsafe fn dimmed_icon(hdc: HDC, x: i32, y: i32, size: i32, draw: impl FnOnce(HDC, i32, i32)) {
+    let buffer = CreateCompatibleDC(Some(hdc));
+    let bitmap = CreateCompatibleBitmap(hdc, size, size);
+    if buffer.is_invalid() || bitmap.is_invalid() {
+        draw(hdc, x, y);
+    } else {
+        let old = SelectObject(buffer, bitmap.into());
+        let _ = BitBlt(buffer, 0, 0, size, size, Some(hdc), x, y, SRCCOPY);
+        draw(buffer, 0, 0);
+        let _ = AlphaBlend(hdc, x, y, size, size, buffer, 0, 0, size, size,
+            BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 102, ..Default::default() });
+        SelectObject(buffer, old);
+    }
+    let _ = DeleteObject(bitmap.into());
+    let _ = DeleteDC(buffer);
 }
 
 unsafe fn draw_listing(hdc: HDC, client: RECT, dpi: u32, view: &FolderView, layout: &Layout, show_hidden: bool) {
@@ -680,7 +773,7 @@ pub(super) unsafe fn draw_lane(hdc: HDC, lane: RECT, send: RECT, take: RECT, ena
     let _ = RestoreDC(hdc, saved);
 }
 
-pub(super) unsafe fn draw_tabs(hdc: HDC, [folder, pocket, close]: [RECT; 3], name: &str, in_pocket: bool, count: usize, dpi: u32) {
+pub(super) unsafe fn draw_tabs(hdc: HDC, [folder, pocket, clear, close]: [RECT; 4], name: &str, in_pocket: bool, count: usize, dpi: u32) {
     let colors = pal();
     let s = |px| scale(px, dpi);
     for (rect, text, active, badge) in [(folder, name, !in_pocket, 0), (pocket, "Pocket", in_pocket, count)] {
@@ -710,10 +803,15 @@ pub(super) unsafe fn draw_tabs(hdc: HDC, [folder, pocket, close]: [RECT; 3], nam
             draw_text(hdc, text, fg, text_bounds, DT_CENTER | DT_END_ELLIPSIS);
         });
     }
+    if clear.right > clear.left {
+        let button = RECT { right: clear.right - s(4), ..clear };
+        rounded(hdc, button, s(12), colors.field, colors.border);
+        draw_small(hdc, dpi, || draw_text(hdc, "Clear", colors.text_secondary, button, DT_CENTER));
+    }
     draw_text(hdc, "×", colors.text_tertiary, close, DT_CENTER);
 }
 
-unsafe fn rounded(hdc: HDC, rect: RECT, corner: i32, bg: u32, border: u32) {
+pub(super) unsafe fn rounded(hdc: HDC, rect: RECT, corner: i32, bg: u32, border: u32) {
     let old_pen = SelectObject(hdc, GetStockObject(DC_PEN));
     let old_brush = SelectObject(hdc, GetStockObject(DC_BRUSH));
     SetDCPenColor(hdc, rgb(border));

@@ -1,24 +1,17 @@
 //! 右の欄の開閉, フォーカス, Favoritesから開く画面, 左右の転送.
-use super::{diag, favorites, fileops, paint, theme, window_of, FolderView, Window, WINDOWS, WINDOW_CLASS};
-use std::cell::RefCell;
+use super::{diag, favorites, fileops, paint, pocket, window_of, FolderView, Window, WINDOWS, WINDOW_CLASS};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use tana_core::favorites::{display_name, Dropdown, DropdownKey};
 use tana_core::fileops::Operation;
 use tana_core::panes::{arrows, Arrows, RightContent};
 use tana_core::placement::{expanded_window_rect, scale, Rect, SplitResize};
-use tana_core::pocket::Pocket;
 use windows::core::{w, PCWSTR, Result};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-
-thread_local! {
-    // T4で項目を追加する. 件数はすべての窓で同じポケットから取る.
-    static POCKET: RefCell<Pocket> = RefCell::default();
-}
 
 const HINT: &str = " · Ctrl+→ / ← copy · Shift move · Ctrl+P to Pocket · Ctrl+Tab tabs · Esc close";
 
@@ -41,13 +34,14 @@ struct SplitLayout {
     right: RECT,
     folder_tab: RECT,
     pocket_tab: RECT,
+    clear: RECT,
     close: RECT,
     send: RECT,
     take: RECT,
 }
 
 impl SplitLayout {
-    fn new(client: RECT, left: i32, dpi: u32) -> Self {
+    fn new(client: RECT, left: i32, dpi: u32, pocket: bool) -> Self {
         let s = |px| scale(px, dpi);
         let bottom = (client.bottom - s(28)).max(0);
         let width = (client.right - left).max(0);
@@ -57,10 +51,11 @@ impl SplitLayout {
         let tabs_height = s(26).min(bottom);
         let right = RECT { left: lane.right, top: tabs_height, right: client.right, bottom };
         let close_left = right.left.max(right.right - s(30));
-        let tab_left = (right.left + s(10)).min(close_left);
-        let tab_space = close_left - tab_left;
+        let clear_left = if pocket { (close_left - s(48)).max(right.left) } else { close_left };
+        let tab_left = (right.left + s(10)).min(clear_left);
+        let tab_space = clear_left - tab_left;
         let folder_width = s(142).min(tab_space * 2 / 3);
-        let pocket_left = (tab_left + folder_width + s(4)).min(close_left);
+        let pocket_left = (tab_left + folder_width + s(4)).min(clear_left);
         let tab = |left, right| RECT { left, top: s(4).min(tabs_height), right, bottom: tabs_height };
         let size = s(44);
         let spacing = s(22);
@@ -69,7 +64,8 @@ impl SplitLayout {
         let button = |top| RECT { left: x, top, right: x + size, bottom: top + size };
         Self {
             lane, right, folder_tab: tab(tab_left, tab_left + folder_width),
-            pocket_tab: tab(pocket_left, (pocket_left + s(76)).min(close_left)),
+            pocket_tab: tab(pocket_left, (pocket_left + s(76)).min(clear_left)),
+            clear: tab(clear_left, close_left),
             close: tab(close_left, right.right),
             send: button(y), take: button(y + size + spacing),
         }
@@ -116,7 +112,7 @@ impl Window {
         let mut client = RECT::default();
         let _ = GetClientRect(hwnd, &mut client);
         if self.split.get().is_some() {
-            client.right = SplitLayout::new(client, self.pane_left(), self.dpi.get()).lane.left;
+            client.right = SplitLayout::new(client, self.pane_left(), self.dpi.get(), false).lane.left;
         }
         client
     }
@@ -147,7 +143,7 @@ impl Window {
         let root = self.root(hwnd);
         let Some(left) = window_of(root) else { return };
         let right = window_of(left.right_handle());
-        let pane = right.as_deref().filter(|right| left.active_right.get() && right.has_folder()).unwrap_or(&left);
+        let pane = right.as_deref().filter(|right| left.active_right.get() && right.has_visible_folder()).unwrap_or(&left);
         let title = pane.view.borrow().title();
         let _ = SetWindowTextW(root, PCWSTR(title.as_ptr()));
     }
@@ -261,7 +257,7 @@ impl Window {
         if right.dpi.replace(dpi) != dpi {
             right.update_font();
         }
-        let area = SplitLayout::new(client, self.pane_left(), dpi).right;
+        let area = SplitLayout::new(client, self.pane_left(), dpi, right.pocket.get()).right;
         let _ = MoveWindow(child, area.left, area.top, (area.right - area.left).max(0), area.bottom - area.top, true);
         right.layout(child);
         right.refresh_list(child);
@@ -275,11 +271,16 @@ impl Window {
         let _ = SetFocus(Some(hwnd));
         self.cancel_context_menu(hwnd);
         if pocket {
+            self.finish_list_press(hwnd, false);
             self.close_rename(hwnd);
             self.close_dropdown();
             self.address_changed(hwnd, false);
             for field in [self.edit.get(), self.filter_edit.get(), self.scrollbar.get()] {
                 let _ = ShowWindow(field, SW_HIDE);
+            }
+            pocket::check();
+            if let Some(left) = window_of(self.parent) {
+                left.log_buttons(self.parent);
             }
         } else {
             self.layout(hwnd);
@@ -289,6 +290,7 @@ impl Window {
             }
         }
         self.refresh_list(hwnd);
+        self.update_title(hwnd);
     }
 
     pub(super) unsafe fn pane_shortcut(&self, hwnd: HWND, msg: &MSG) -> bool {
@@ -304,6 +306,22 @@ impl Window {
         let Some(left) = window_of(root) else { return false };
         let right_hwnd = left.right_handle();
         match (key, ctrl, shift) {
+            (VK_P, true, false) if list && (self.has_visible_folder() || self.pocket.get()) => {
+                if !repeat {
+                    self.add_selection_to_pocket(hwnd);
+                }
+                true
+            }
+            (VK_V, true, true) if list && (self.has_visible_folder() || self.pocket.get()) => {
+                if !repeat {
+                    if self.pocket.get() {
+                        left.paste_from_pocket(root, None, Operation::Copy);
+                    } else {
+                        self.paste_from_pocket(hwnd, None, Operation::Copy);
+                    }
+                }
+                true
+            }
             (VK_TAB, false, false) if list => {
                 if !repeat {
                     if right_hwnd.is_invalid() {
@@ -349,14 +367,28 @@ impl Window {
         let left_view = self.view.borrow();
         let right_view = right.view.borrow();
         let right_path = right_view.folder().to_string_lossy();
-        // Pocketへの送受けはT4でつなぐ.
-        let content = if right.has_visible_folder() { RightContent::Folder(&right_path) } else { RightContent::ChooseFolder };
-        arrows(&left_view.folder().to_string_lossy(), content, left_view.selection.len(), right_view.selection.len(), 0)
+        let (content, selected) = if right.pocket.get() {
+            (RightContent::Pocket, right.pocket_view.borrow().selection.len())
+        } else if right.has_visible_folder() {
+            (RightContent::Folder(&right_path), right_view.selection.len())
+        } else {
+            (RightContent::ChooseFolder, 0)
+        };
+        arrows(&left_view.folder().to_string_lossy(), content, left_view.selection.len(), selected, pocket::count())
     }
 
     unsafe fn transfer(&self, hwnd: HWND, send_right: bool, moving: bool) {
         let right_hwnd = self.right_handle();
         let Some(right) = window_of(right_hwnd) else { return };
+        let operation = if moving { Operation::Move } else { Operation::Copy };
+        if right.pocket.get() {
+            if send_right {
+                self.add_selection_to_pocket(hwnd);
+            } else {
+                self.paste_from_pocket(hwnd, Some(&right.pocket_view.borrow().selection), operation);
+            }
+            return;
+        }
         let arrows = self.transfer_arrows(&right);
         let enabled = if send_right { arrows.send } else { arrows.take };
         if !enabled {
@@ -365,7 +397,6 @@ impl Window {
         let (source, destination, source_hwnd) = if send_right { (self, right.as_ref(), hwnd) } else { (right.as_ref(), self, right_hwnd) };
         let sources = source.view.borrow().selected_paths();
         let destination = destination.view.borrow().folder().to_path_buf();
-        let operation = if moving { Operation::Move } else { Operation::Copy };
         let direction = if send_right { "right" } else { "left" };
         let verb = if moving { "move" } else { "copy" };
         diag::log(&format!("pane: send {direction} {} {verb}", sources.len()));
@@ -373,22 +404,20 @@ impl Window {
     }
 
     pub(super) unsafe fn split_click(&self, hwnd: HWND, x: i32, y: i32) -> bool {
-        if self.is_right() && !self.has_visible_folder() {
+        if self.is_right() && !self.has_folder() {
             let _ = SetFocus(Some(hwnd));
-            if !self.pocket.get() {
-                let area = self.chooser_bounds(hwnd);
-                let path = self.chooser.borrow().as_ref().and_then(|chooser| {
-                    if !contains(area, x, y) {
-                        return None;
-                    }
-                    let visible = paint::dropdown_fit(area.bottom - area.top, self.dpi.get());
-                    let rows = chooser.list.rows();
-                    let index = paint::dropdown_hit(y - area.top, self.dpi.get(), chooser.top, visible, rows.len())?;
-                    Some(rows[index].clone())
-                });
-                if let Some(path) = path {
-                    self.visit_address(hwnd, Path::new(&path), None);
+            let area = self.chooser_bounds(hwnd);
+            let path = self.chooser.borrow().as_ref().and_then(|chooser| {
+                if !contains(area, x, y) {
+                    return None;
                 }
+                let visible = paint::dropdown_fit(area.bottom - area.top, self.dpi.get());
+                let rows = chooser.list.rows();
+                let index = paint::dropdown_hit(y - area.top, self.dpi.get(), chooser.top, visible, rows.len())?;
+                Some(rows[index].clone())
+            });
+            if let Some(path) = path {
+                self.visit_address(hwnd, Path::new(&path), None);
             }
             return true;
         }
@@ -396,13 +425,15 @@ impl Window {
         let Some(right) = window_of(child) else { return false };
         let mut client = RECT::default();
         let _ = GetClientRect(hwnd, &mut client);
-        let area = SplitLayout::new(client, self.pane_left(), self.dpi.get());
+        let area = SplitLayout::new(client, self.pane_left(), self.dpi.get(), right.pocket.get());
         if contains(area.close, x, y) {
             self.close_split(hwnd);
         } else if contains(area.folder_tab, x, y) {
             right.set_pocket(child, false);
         } else if contains(area.pocket_tab, x, y) {
             right.set_pocket(child, true);
+        } else if contains(area.clear, x, y) {
+            right.clear_pocket(child);
         } else if contains(area.lane, x, y) {
             let moving = GetKeyState(VK_SHIFT.0 as i32) < 0;
             if contains(area.send, x, y) {
@@ -425,9 +456,9 @@ impl Window {
             if let Some(right) = window_of(child) {
                 let mut client = RECT::default();
                 let _ = GetClientRect(root, &mut client);
-                let layout = SplitLayout::new(client, left.pane_left(), left.dpi.get());
+                let layout = SplitLayout::new(client, left.pane_left(), left.dpi.get(), right.pocket.get());
                 if contains(layout.right, point.x, point.y) {
-                    if right.has_visible_folder() {
+                    if right.has_visible_folder() || right.pocket.get() {
                         right.on_wheel(child, delta);
                     }
                     return;
@@ -502,14 +533,7 @@ impl Window {
 
     pub(super) unsafe fn draw_right_content(&self, hwnd: HWND, hdc: HDC) {
         let dpi = self.dpi.get();
-        let client = self.pane_client(hwnd);
-        if self.pocket.get() {
-            let s = |px| scale(px, dpi);
-            paint::draw_small(hdc, dpi, || paint::draw_text(hdc,
-                "Pocket is empty. Press Ctrl+P on a file to add it.", theme::pal().text_tertiary,
-                RECT { left: s(14), top: s(10), right: client.right - s(14), bottom: s(42) },
-                DT_LEFT | DT_END_ELLIPSIS));
-        } else if let Some(chooser) = self.chooser.borrow().as_ref() {
+        if let Some(chooser) = self.chooser.borrow().as_ref() {
             let area = self.chooser_bounds(hwnd);
             paint::favorite_rows(hdc, area, self.font.get(), dpi, &paint::DropdownPaint {
                 rows: chooser.list.rows(), top: chooser.top,
@@ -522,7 +546,7 @@ impl Window {
     pub(super) unsafe fn draw_split(&self, hdc: HDC, client: RECT) {
         let Some(right) = window_of(self.right_handle()) else { return };
         let dpi = self.dpi.get();
-        let layout = SplitLayout::new(client, self.pane_left(), dpi);
+        let layout = SplitLayout::new(client, self.pane_left(), dpi, right.pocket.get());
         let enabled = self.transfer_arrows(&right);
         paint::draw_lane(hdc, layout.lane, layout.send, layout.take, enabled, dpi);
         let name = if right.has_folder() {
@@ -531,14 +555,24 @@ impl Window {
         } else {
             "Choose a folder".into()
         };
-        let pocket_count = POCKET.with_borrow(Pocket::len);
-        paint::draw_tabs(hdc, [layout.folder_tab, layout.pocket_tab, layout.close], &name, right.pocket.get(), pocket_count, dpi);
+        paint::draw_tabs(hdc, [layout.folder_tab, layout.pocket_tab, layout.clear, layout.close],
+            &name, right.pocket.get(), pocket::count(), dpi);
     }
 
     pub(super) unsafe fn status_line(&self) -> String {
         if let Some(right) = window_of(self.right_handle()) {
             let pane = if self.active_right.get() { right.as_ref() } else { self };
-            format!("{}{HINT}", pane.view.borrow().status())
+            let view = pane.view.borrow();
+            let status = if pane.pocket.get() {
+                view.file_status.as_ref().map(|(text, _)| text.clone()).unwrap_or_else(|| {
+                    let count = pocket::count();
+                    let selected = pane.pocket_view.borrow().selection.len();
+                    if selected == 0 { format!("{count} items") } else { format!("{count} items · {selected} selected") }
+                })
+            } else {
+                view.status()
+            };
+            format!("{status}{HINT}")
         } else {
             self.view.borrow().status()
         }
@@ -547,11 +581,13 @@ impl Window {
     unsafe fn log_buttons(&self, hwnd: HWND) {
         let mut client = RECT::default();
         let _ = GetClientRect(hwnd, &mut client);
-        let layout = SplitLayout::new(client, self.pane_left(), self.dpi.get());
+        let in_pocket = window_of(self.right_handle()).is_some_and(|right| right.pocket.get());
+        let layout = SplitLayout::new(client, self.pane_left(), self.dpi.get(), in_pocket);
         let mut offset = POINT::default();
         if ClientToScreen(hwnd, &mut offset).as_bool() {
             let bounds = |r: RECT| format!("{},{},{},{}", r.left + offset.x, r.top + offset.y, r.right + offset.x, r.bottom + offset.y);
-            diag::log(&format!("pane: buttons send={} take={}", bounds(layout.send), bounds(layout.take)));
+            let clear = if in_pocket { format!(" clear={}", bounds(layout.clear)) } else { String::new() };
+            diag::log(&format!("pane: buttons send={} take={}{clear}", bounds(layout.send), bounds(layout.take)));
         }
     }
 }

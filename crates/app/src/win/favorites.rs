@@ -10,9 +10,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::SystemTime;
-use tana_core::config::{write_file, Config};
+use tana_core::config::{write_file, Config, Language};
 use tana_core::favorites::Favorites;
+use tana_core::i18n::Lang;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SendMessageW, WM_APP};
 
 /// 裏のスレッドが設定を読み終えた(トレイの窓へ).
@@ -23,6 +25,7 @@ pub const WM_FAVORITES_CHANGED: u32 = WM_APP + 15;
 enum Job {
     /// 更新日時が前に読んだときから変わっていれば読む.
     Load,
+    PocketNotice(tana_core::pocket::AddResult, usize, Vec<String>),
     /// Favoritesを入れてファイル全体を書き直す. `number`は何回目の書き込みか.
     Apply(Operation),
 }
@@ -30,8 +33,9 @@ enum Job {
 #[derive(Clone)]
 enum Operation { Add(String), Remove(String), Move(String, bool) }
 
-struct Loaded {
-    folders: Vec<String>,
+enum Loaded {
+    Favorites(Vec<String>),
+    PocketNotice(Lang, tana_core::pocket::AddResult, usize, Vec<String>),
 }
 
 #[derive(Default)]
@@ -72,6 +76,14 @@ pub fn reload() {
     });
 }
 
+pub fn pocket_notice(result: tana_core::pocket::AddResult, total: usize, names: Vec<String>) {
+    STORE.with_borrow(|store| {
+        if let Some(jobs) = &store.jobs {
+            let _ = jobs.send(Job::PocketNotice(result, total, names));
+        }
+    });
+}
+
 pub fn current() -> Favorites {
     STORE.with_borrow(|store| store.favorites.clone())
 }
@@ -94,19 +106,22 @@ pub fn remove(path: &str) -> Option<usize> {
 
 /// トレイの窓が`WM_CONFIG_READY`を受けたとき.
 pub fn receive() {
-    let changed = STORE.with_borrow_mut(|store| {
-        let replies: Vec<Loaded> = match &store.loaded {
-            Some(loaded) => loaded.try_iter().collect(),
-            None => return false,
-        };
-        let mut changed = false;
-        for Loaded { folders } in replies {
-            let favorites = Favorites::new(folders);
-            changed |= favorites != store.favorites;
-            store.favorites = favorites;
-        }
-        changed
+    let replies: Vec<_> = STORE.with_borrow(|store| {
+        store.loaded.as_ref().map(|loaded| loaded.try_iter().collect()).unwrap_or_default()
     });
+    let mut changed = false;
+    for reply in replies {
+        match reply {
+            Loaded::Favorites(folders) => STORE.with_borrow_mut(|store| {
+                let favorites = Favorites::new(folders);
+                changed |= favorites != store.favorites;
+                store.favorites = favorites;
+            }),
+            Loaded::PocketNotice(lang, result, total, names) => unsafe {
+                super::pocket::notice(lang, result, total, &names)
+            },
+        }
+    }
     if changed {
         broadcast();
     }
@@ -169,28 +184,37 @@ impl Disk {
 }
 
 fn work(jobs: Receiver<Job>, loaded: Sender<Loaded>, tray: usize) {
-    let Some(path) = config_path() else {
+    let path = config_path();
+    if path.is_none() {
         diag::log("config: error APPDATA is not set");
-        return;
-    };
+    }
     let mut disk = Disk::default();
     for job in jobs {
         match job {
             Job::Load => {
-                if !disk.load_if_changed(&path) {
+                if !path.as_ref().is_some_and(|path| disk.load_if_changed(path)) {
                     continue;
                 }
                 let folders = disk.config.as_ref().map(|config| config.favorites.clone()).unwrap_or_default();
-                if loaded.send(Loaded { folders }).is_ok() {
-                    let _ = unsafe {
-                        PostMessageW(Some(HWND(tray as *mut _)), WM_CONFIG_READY, WPARAM(0), LPARAM(0))
-                    };
+                send_loaded(&loaded, tray, Loaded::Favorites(folders));
+            }
+            Job::PocketNotice(result, total, names) => {
+                if let Some(path) = &path {
+                    if disk.load_if_changed(path) {
+                        let folders = disk.config.as_ref().map(|config| config.favorites.clone()).unwrap_or_default();
+                        send_loaded(&loaded, tray, Loaded::Favorites(folders));
+                    }
                 }
+                let setting = disk.config.as_ref().map_or(Language::default(), |config| config.language);
+                let japanese = unsafe { GetUserDefaultUILanguage() } & 0x03ff == 0x11;
+                let lang = setting.resolve(if japanese { "ja" } else { "en" });
+                send_loaded(&loaded, tray, Loaded::PocketNotice(lang, result, total, names));
             }
             Job::Apply(operation) => {
+                let Some(path) = &path else { continue };
                 // 更新日時に依存せず, 書く直前に必ず最新ファイルを読む.
                 disk.seen = None;
-                disk.load_if_changed(&path);
+                disk.load_if_changed(path);
                 // 読めなかったときは, ほかの設定を消さないよう書かない.
                 let Some(config) = disk.config.as_mut() else {
                     log_error("config file could not be read; not writing favorites");
@@ -204,17 +228,22 @@ fn work(jobs: Receiver<Job>, loaded: Sender<Loaded>, tray: usize) {
                     Operation::Move(path, up) => { let i = favorites.position(&path); let to = i.and_then(|i| if up { favorites.move_up(i) } else { favorites.move_down(i) }); i.zip(to).map(|(i,to)| format!("fav: move {path} {i}->{to}")).unwrap_or_default() }
                 };
                 config.favorites = favorites.into_folders();
-                if let Err(error) = write_file(&path, config) {
+                if let Err(error) = write_file(path, config) {
                     log_error(error);
                 } else if !log.is_empty() {
                     diag::log(&log);
                 }
-                disk.seen = Some(fs::metadata(&path).ok().and_then(|meta| meta.modified().ok()));
+                disk.seen = Some(fs::metadata(path).ok().and_then(|meta| meta.modified().ok()));
                 if let Some(config) = disk.config.as_ref() {
-                    let _ = loaded.send(Loaded { folders: config.favorites.clone() });
-                    let _ = unsafe { PostMessageW(Some(HWND(tray as *mut _)), WM_CONFIG_READY, WPARAM(0), LPARAM(0)) };
+                    send_loaded(&loaded, tray, Loaded::Favorites(config.favorites.clone()));
                 }
             }
         }
+    }
+}
+
+fn send_loaded(loaded: &Sender<Loaded>, tray: usize, reply: Loaded) {
+    if loaded.send(reply).is_ok() {
+        let _ = unsafe { PostMessageW(Some(HWND(tray as *mut _)), WM_CONFIG_READY, WPARAM(0), LPARAM(0)) };
     }
 }

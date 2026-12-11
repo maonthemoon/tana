@@ -1,9 +1,10 @@
 //! ポケット(F14, F21, F30, F56, F58〜F60, F105). 棚全体で1つ. 棚が動いている間だけ覚える.
 
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 
 use crate::favorites::{display_name, parent_name};
-use crate::fileops::{case_key, PathPair};
+use crate::fileops::{case_key, join_path, split_path, PathPair};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PocketItem {
@@ -16,12 +17,14 @@ pub struct PocketItem {
     pub moved: bool,
     /// 確かめたときに見つからなかった(F59).
     pub missing: bool,
+    /// 有無の確認を始めたあと, 同じ場所を指しているかを見分ける番号.
+    pub revision: u64,
 }
 
 impl PocketItem {
-    fn new(path: OsString, folder: bool) -> Self {
+    fn new(path: OsString, folder: bool, revision: u64) -> Self {
         let origin = parent_name(&path.to_string_lossy());
-        Self { path, folder, origin, moved: false, missing: false }
+        Self { path, folder, origin, moved: false, missing: false, revision }
     }
 
     pub fn name(&self) -> String {
@@ -53,6 +56,7 @@ pub struct AddResult {
 #[derive(Clone, Debug, Default)]
 pub struct Pocket {
     items: Vec<PocketItem>,
+    revision: u64,
 }
 
 impl Pocket {
@@ -84,7 +88,8 @@ impl Pocket {
                 result.already += 1;
                 continue;
             }
-            let item = PocketItem::new(path, folder);
+            self.revision += 1;
+            let item = PocketItem::new(path, folder, self.revision);
             result.added += 1;
             result.first_added.get_or_insert_with(|| item.name());
             self.items.push(item);
@@ -111,15 +116,39 @@ impl Pocket {
     /// 移動で貼った後, 動かせた項目の場所を移動先に書き換えて`移動した`印を付ける(F58).
     /// 書き換えた(元, 新しい)の組を返す.
     pub fn apply_moves(&mut self, moved: &[PathPair]) -> Vec<PathPair> {
+        self.apply_transfer_moves(moved, &[])
+    }
+
+    /// フォルダーを丸ごと移動した組は配下にも適用する. 統合して元が消えたフォルダーは
+    /// そのパスだけを書き換える. 中身の行き先は実際に移動した組から引く.
+    pub fn apply_transfer_moves(&mut self, moved: &[PathPair], merged: &[PathPair]) -> Vec<PathPair> {
+        let moved: HashMap<_, _> = moved.iter().map(|pair| (key(&pair.source), pair)).collect();
+        let merged: HashMap<_, _> = merged.iter().map(|pair| (key(&pair.source), pair)).collect();
         let mut changed = Vec::new();
-        for pair in moved {
-            let Some(index) = self.position(&pair.source) else { continue };
-            let item = &mut self.items[index];
+        let mut destinations = HashSet::new();
+        for item in &mut self.items {
+            let item_key = key(&item.path);
+            let pair = moved.get(&item_key).or_else(|| merged.get(&item_key))
+                .map(|pair| (*pair).clone())
+                .or_else(|| moved_ancestor(&item.path, &moved));
+            let Some(pair) = pair else { continue };
             item.path = pair.destination.clone();
             item.origin = parent_name(&pair.destination.to_string_lossy());
             item.moved = true;
             item.missing = false;
-            changed.push(pair.clone());
+            self.revision += 1;
+            item.revision = self.revision;
+            destinations.insert(key(&item.path));
+            changed.push(pair);
+        }
+        if !changed.is_empty() {
+            // 行き先もポケットにあれば, 移動した行を残して同じパスを1行にする.
+            let first_moved = self.revision - changed.len() as u64;
+            self.items.retain(|item| {
+                item.revision > first_moved || !destinations.contains(&key(&item.path))
+            });
+            let mut seen = HashSet::new();
+            self.items.retain(|item| seen.insert(key(&item.path)));
         }
         changed
     }
@@ -135,14 +164,56 @@ impl Pocket {
         }
     }
 
+    /// 現在の場所を確かめた結果だけを使い, 印が変わった項目を返す.
+    pub fn record_checks(&mut self, answers: &HashMap<u64, bool>) -> Vec<(OsString, bool)> {
+        let mut changed = Vec::new();
+        for item in &mut self.items {
+            if let Some(&missing) = answers.get(&item.revision).filter(|&&missing| missing != item.missing) {
+                item.missing = missing;
+                changed.push((item.path.clone(), missing));
+            }
+        }
+        changed
+    }
+
     /// 貼る対象のパス. 見つからないものを除く. `selected`があればその位置の項目だけ.
     pub fn paste_targets(&self, selected: Option<&[usize]>) -> Vec<OsString> {
+        self.targets_where(|index, _| selected.is_none_or(|selected| selected.contains(&index)))
+    }
+
+    /// 貼る前に今の場所にあると確認できた項目を, ポケットの並びで返す.
+    pub fn checked_paste_targets(&self, answers: &HashMap<u64, bool>, selected: Option<&HashSet<u64>>) -> Vec<OsString> {
+        self.targets_where(|_, item| {
+            answers.get(&item.revision) == Some(&false)
+                && selected.is_none_or(|selected| selected.contains(&item.revision))
+        })
+    }
+
+    fn targets_where(&self, mut include: impl FnMut(usize, &PocketItem) -> bool) -> Vec<OsString> {
         self.items
             .iter()
             .enumerate()
-            .filter(|(index, item)| !item.missing && selected.is_none_or(|selected| selected.contains(index)))
+            .filter(|(index, item)| !item.missing && include(*index, item))
             .map(|(_, item)| item.path.clone())
             .collect()
+    }
+}
+
+fn moved_ancestor(path: &OsStr, moved: &HashMap<OsString, &PathPair>) -> Option<PathPair> {
+    let mut parent = path;
+    let mut names = Vec::new();
+    loop {
+        let (next, name) = split_path(parent);
+        if next.is_empty() || name.is_empty() {
+            return None;
+        }
+        names.push(name);
+        parent = next;
+        if let Some(pair) = moved.get(&key(parent)) {
+            let destination = names.into_iter().rev()
+                .fold(pair.destination.clone(), |folder, name| join_path(&folder, name));
+            return Some(PathPair { source: path.to_os_string(), destination });
+        }
     }
 }
 
@@ -231,5 +302,58 @@ mod tests {
         assert!(pocket.set_missing(OsStr::new("C:\\p1\\y.txt"), false));
         assert_eq!(pocket.paste_targets(None).len(), 3);
         assert!(Pocket::default().paste_targets(None).is_empty());
+    }
+
+    #[test]
+    fn uses_actual_move_destinations_for_merged_folders_and_their_contents() {
+        let mut pocket = Pocket::default();
+        pocket.add([
+            folder(r"C:\p1\sub"),
+            file(r"C:\p1\sub\x.txt"),
+            file(r"C:\p1\sub\keep.txt"),
+            file(r"C:\p1\sub\inner\z.txt"),
+            file(r"C:\p2\sub\x (2).txt"),
+        ]);
+        let renamed = pair(r"C:\p1\sub\x.txt", r"C:\p2\sub\x (2).txt");
+        let inner = pair(r"C:\p1\sub\inner", r"C:\p2\sub\inner");
+        let merged = pair(r"C:\p1\sub", r"C:\p2\sub");
+        let changed = pocket.apply_transfer_moves(&[renamed.clone(), inner], &[merged.clone()]);
+        assert_eq!(changed, [
+            merged, renamed, pair(r"C:\p1\sub\inner\z.txt", r"C:\p2\sub\inner\z.txt"),
+        ]);
+        assert_eq!(pocket.len(), 4);
+        assert_eq!(pocket.items()[2].path, r"C:\p1\sub\keep.txt");
+        assert!(pocket.items()[1].moved);
+    }
+
+    #[test]
+    fn ignores_checks_for_entries_that_were_moved_or_removed_and_added_again() {
+        let mut pocket = Pocket::default();
+        pocket.add([file(r"C:\p1\x.txt"), file(r"C:\p1\y.txt")]);
+        let old = pocket.items().iter().map(|item| (item.revision, true)).collect();
+        pocket.apply_moves(&[pair(r"C:\p1\x.txt", r"C:\p2\x.txt")]);
+        pocket.remove(&[1]);
+        pocket.add([file(r"C:\p1\y.txt")]);
+        assert!(pocket.record_checks(&old).is_empty());
+        let revision = pocket.items()[0].revision;
+        assert_eq!(pocket.record_checks(&HashMap::from([(revision, true)])),
+            [(r"C:\p2\x.txt".into(), true)]);
+        assert_eq!(pocket.record_checks(&HashMap::from([(revision, false)])),
+            [(r"C:\p2\x.txt".into(), false)]);
+    }
+
+    #[test]
+    fn paste_uses_only_confirmed_paths_from_the_requested_selection() {
+        let mut pocket = Pocket::default();
+        pocket.add([file(r"C:\p1\x.txt"), folder(r"C:\p1\sub"), file(r"C:\p1\gone.txt"), file(r"Z:\offline.txt")]);
+        let items = pocket.items();
+        let selected = HashSet::from([items[1].revision, items[2].revision, items[3].revision]);
+        let answers = HashMap::from([(items[0].revision, false), (items[1].revision, false), (items[2].revision, true)]);
+        pocket.record_checks(&answers);
+        assert_eq!(pocket.checked_paste_targets(&answers, Some(&selected)), [OsString::from(r"C:\p1\sub")]);
+        assert_eq!(pocket.checked_paste_targets(&answers, None), [
+            OsString::from(r"C:\p1\x.txt"), OsString::from(r"C:\p1\sub"),
+        ]);
+        assert!(!pocket.items()[3].missing);
     }
 }

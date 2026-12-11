@@ -93,7 +93,7 @@ fn path_key(path: &OsStr) -> OsString {
     case_key(path)
 }
 
-fn split_path(path: &OsStr) -> (&OsStr, &OsStr) {
+pub(crate) fn split_path(path: &OsStr) -> (&OsStr, &OsStr) {
     let bytes = path.as_encoded_bytes();
     let root = root_len(bytes).unwrap_or(0);
     let separator = |b| matches!(b, b'\\' | b'/');
@@ -126,7 +126,7 @@ fn path_label(path: &OsStr) -> &OsStr {
     name
 }
 
-fn join_path(folder: &OsStr, name: &OsStr) -> OsString {
+pub(crate) fn join_path(folder: &OsStr, name: &OsStr) -> OsString {
     let mut path = folder.to_os_string();
     if !matches!(folder.as_encoded_bytes().last(), Some(b'\\' | b'/')) {
         path.push("\\");

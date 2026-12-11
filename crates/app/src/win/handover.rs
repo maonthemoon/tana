@@ -39,7 +39,7 @@ impl Launch {
 }
 
 pub struct Request {
-    pub target: Result<super::Opening>,
+    pub target: Result<super::LaunchRequest>,
     pub reply: Sender<bool>,
 }
 

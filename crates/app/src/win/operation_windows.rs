@@ -38,6 +38,8 @@ const MAX_VISIBLE_ROWS: usize = 7;
 
 pub const TOAST_WIDTH: i32 = 360;
 pub const TOAST_HEIGHT: i32 = 98;
+pub const POCKET_NOTICE_WIDTH: i32 = 330;
+pub const POCKET_NOTICE_HEIGHT: i32 = 56;
 
 pub unsafe fn register(instance: HINSTANCE) -> Result<()> {
     let cursor = LoadCursorW(None, IDC_ARROW)?;
@@ -478,7 +480,7 @@ struct ToastText {
 }
 
 struct Toast {
-    cancel: Arc<AtomicBool>,
+    cancel: Option<Arc<AtomicBool>>,
     text: RefCell<ToastText>,
     dpi: u32,
     font: HFONT,
@@ -496,26 +498,34 @@ impl Drop for Toast {
 }
 
 pub unsafe fn show_toast(cancel: Arc<AtomicBool>, bounds: RECT, dpi: u32) -> Result<HWND> {
+    create_toast(Some(cancel), String::new(), String::new(), bounds, dpi)
+}
+
+pub unsafe fn show_pocket_notice(title: String, line: String, bounds: RECT, dpi: u32) -> Result<HWND> {
+    create_toast(None, title, line, bounds, dpi)
+}
+
+unsafe fn create_toast(cancel: Option<Arc<AtomicBool>>, title: String, line: String, bounds: RECT, dpi: u32) -> Result<HWND> {
     let instance = HINSTANCE(GetModuleHandleW(None)?.0);
     let normal = font(dpi);
-    let mut title = LOGFONTW::default();
+    let mut title_font = LOGFONTW::default();
     let _ = GetObjectW(
         normal.into(),
         std::mem::size_of::<LOGFONTW>() as i32,
-        Some(std::ptr::from_mut(&mut title).cast()),
+        Some(std::ptr::from_mut(&mut title_font).cast()),
     );
-    title.lfWeight = FW_BOLD.0 as i32;
+    title_font.lfWeight = FW_BOLD.0 as i32;
     let state = Rc::new(Toast {
         cancel,
         text: RefCell::new(ToastText {
-            title: String::new(),
-            line: String::new(),
+            title,
+            line,
             fraction: 0.0,
             finished: false,
         }),
         dpi,
         font: normal,
-        title_font: CreateFontIndirectW(&title),
+        title_font: CreateFontIndirectW(&title_font),
         pressed: Cell::new(false),
     });
     let hwnd = CreateWindowExW(
@@ -532,6 +542,13 @@ pub unsafe fn show_toast(cancel: Arc<AtomicBool>, bounds: RECT, dpi: u32) -> Res
         Some(instance),
         Some(std::ptr::from_ref(&state).cast()),
     )?;
+    if state.cancel.is_none() {
+        let corner = scale(20, dpi);
+        let region = CreateRoundRectRgn(0, 0, bounds.right - bounds.left, bounds.bottom - bounds.top, corner, corner);
+        if !region.is_invalid() && SetWindowRgn(hwnd, Some(region), false) == 0 {
+            let _ = DeleteObject(region.into());
+        }
+    }
     let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     Ok(hwnd)
 }
@@ -585,18 +602,19 @@ unsafe fn toast_message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
             draw_toast(hdc, client, &state);
         }),
         WM_LBUTTONDOWN | WM_LBUTTONUP => {
+            let Some(cancel) = &state.cancel else { return LRESULT(0) };
             let mut client = RECT::default();
             let _ = GetClientRect(hwnd, &mut client);
             let point = POINT { x: lp.0 as i16 as i32, y: (lp.0 >> 16) as i16 as i32 };
             let inside = PtInRect(&toast_button(client.right, state.dpi), point).as_bool();
-            let available = !state.text.borrow().finished && !state.cancel.load(Ordering::Relaxed);
+            let available = !state.text.borrow().finished && !cancel.load(Ordering::Relaxed);
             if msg == WM_LBUTTONDOWN && inside && available {
                 state.pressed.set(true);
                 let _ = SetCapture(hwnd);
             } else if msg == WM_LBUTTONUP && state.pressed.replace(false) {
                 let _ = ReleaseCapture();
                 if inside && available {
-                    state.cancel.store(true, Ordering::Relaxed);
+                    cancel.store(true, Ordering::Relaxed);
                 }
             }
             let _ = InvalidateRect(Some(hwnd), None, false);
@@ -616,6 +634,21 @@ unsafe fn draw_toast(hdc: HDC, client: RECT, state: &Toast) {
     let text = state.text.borrow();
     let padding = s(14);
     let right = client.right - padding;
+    if state.cancel.is_none() {
+        let (bg, border, line) = if super::theme::is_dark() {
+            (c.bg, c.border, c.text_secondary)
+        } else {
+            (0xFFFFFF, 0xCFCABF, 0x3D3D3A)
+        };
+        super::paint::rounded(hdc, client, s(20), bg, border);
+        super::paint::rounded(hdc, rect(padding, s(12), padding + s(16), s(28)), s(8), c.accent, c.accent);
+        let left = padding + s(26);
+        let old_font = SelectObject(hdc, state.title_font.into());
+        draw_text(hdc, &text.title, c.text, rect(left, s(8), right, s(29)), DT_END_ELLIPSIS);
+        SelectObject(hdc, old_font);
+        draw_text(hdc, &text.line, line, rect(left, s(29), right, s(49)), DT_END_ELLIPSIS);
+        return;
+    }
     fill(hdc, &client, c.border);
     fill(hdc, &rect(1, 1, client.right - 1, client.bottom - 1), c.bg);
     let old_font = SelectObject(hdc, state.title_font.into());

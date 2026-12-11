@@ -1,6 +1,6 @@
 //! 一覧に対するキー, マウス, スクロールバーの操作.
 
-use super::{diag, drag_out, open_file, paint, pane_handles, window_of, Window, SHOW_HIDDEN};
+use super::{diag, drag_out, open_file, paint, pane_handles, pocket, window_of, Window, SHOW_HIDDEN};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use tana_core::fileops::ClipboardCommand;
@@ -26,8 +26,36 @@ enum Move {
     Backspace,
 }
 
+pub(super) fn mouse_selection(index: usize, button: WPARAM) -> SelectionAction {
+    if button.0 & 4 != 0 { // MK_SHIFT
+        SelectionAction::ExtendTo(index)
+    } else if button.0 & 8 != 0 { // MK_CONTROL
+        SelectionAction::Toggle(index)
+    } else {
+        SelectionAction::Select(index)
+    }
+}
+
+pub(super) fn selection_key(key: VIRTUAL_KEY, ctrl: bool, shift: bool) -> Option<SelectionAction> {
+    Some(match (key, ctrl, shift) {
+        (VK_UP, false, _) => SelectionAction::Up { extend: shift },
+        (VK_DOWN, false, _) => SelectionAction::Down { extend: shift },
+        (VK_HOME, false, false) => SelectionAction::Home,
+        (VK_END, false, false) => SelectionAction::End,
+        (VK_A, true, false) => SelectionAction::All,
+        _ => return None,
+    })
+}
+
 impl Window {
     pub unsafe fn list_layout(&self, hwnd: HWND) -> paint::Layout {
+        if self.pocket.get() {
+            return paint::Layout::pocket(self.pane_client(hwnd), self.dpi.get(), pocket::count());
+        }
+        self.folder_layout(hwnd)
+    }
+
+    pub(super) unsafe fn folder_layout(&self, hwnd: HWND) -> paint::Layout {
         let client = self.pane_client(hwnd);
         let view = self.view.borrow();
         paint::Layout::new(client, self.dpi.get(), view.rows.len(), !view.navigation.filter().is_empty(),
@@ -36,7 +64,13 @@ impl Window {
 
     pub unsafe fn refresh_list(&self, hwnd: HWND) {
         let layout = self.list_layout(hwnd);
-        let (count, pos) = {
+        let (count, pos) = if self.pocket.get() {
+            let count = pocket::count();
+            let mut view = self.pocket_view.borrow_mut();
+            let pos = view.scroll.top();
+            view.scroll.set(pos, count, layout.page);
+            (count, view.scroll.top())
+        } else {
             let mut view = self.view.borrow_mut();
             let count = view.rows.len();
             let pos = view.scroll.top();
@@ -53,7 +87,7 @@ impl Window {
         };
         let bar = self.scrollbar.get();
         if !bar.is_invalid() {
-            if layout.scrollbar && !self.pocket.get() {
+            if layout.scrollbar {
                 let client = self.pane_client(hwnd);
                 let _ = SetWindowPos(bar, None, layout.list_right, layout.rows_top,
                     client.right - layout.list_right, layout.status_top - layout.rows_top,
@@ -85,7 +119,12 @@ impl Window {
 
     unsafe fn scroll(&self, hwnd: HWND, action: impl FnOnce(&mut ScrollPosition, usize, usize)) {
         let page = self.list_layout(hwnd).page;
-        let changed = {
+        let changed = if self.pocket.get() {
+            let mut view = self.pocket_view.borrow_mut();
+            let old = view.scroll.top();
+            action(&mut view.scroll, pocket::count(), page);
+            old != view.scroll.top()
+        } else {
             let mut view = self.view.borrow_mut();
             let count = view.rows.len();
             let old = view.scroll.top();
@@ -126,9 +165,17 @@ impl Window {
             SPI_GETWHEELSCROLLLINES, 0, Some(std::ptr::from_mut(&mut lines).cast()), Default::default(),
         );
         let steps = {
-            let mut view = self.view.borrow_mut();
-            let delta = view.wheel_remainder + i32::from(delta);
-            view.wheel_remainder = delta % WHEEL_DELTA as i32;
+            let mut folder;
+            let mut pocket;
+            let remainder = if self.pocket.get() {
+                pocket = self.pocket_view.borrow_mut();
+                &mut pocket.wheel_remainder
+            } else {
+                folder = self.view.borrow_mut();
+                &mut folder.wheel_remainder
+            };
+            let delta = *remainder + i32::from(delta);
+            *remainder = delta % WHEEL_DELTA as i32;
             delta / WHEEL_DELTA as i32
         };
         self.scroll(hwnd, |scroll, rows, page| {
@@ -205,7 +252,7 @@ impl Window {
     }
 
     pub unsafe fn update_rows(&self, hwnd: HWND) {
-        let page = self.list_layout(hwnd).page;
+        let page = self.folder_layout(hwnd).page;
         self.view.borrow_mut().update_rows(self.show_hidden.get(), page);
         self.refresh_list(hwnd);
     }
@@ -239,13 +286,7 @@ impl Window {
             (index, view.selected_path(entry), view.selection.contains(&entry.name))
         };
         let name = path.file_name().unwrap_or_default().to_os_string();
-        let action = if button.0 & 4 != 0 { // MK_SHIFT
-            SelectionAction::ExtendTo(index)
-        } else if button.0 & 8 != 0 { // MK_CONTROL
-            SelectionAction::Toggle(index)
-        } else {
-            SelectionAction::Select(index)
-        };
+        let action = mouse_selection(index, button);
         let single = action == SelectionAction::Select(index);
         if double && single && self.last_click.take().as_ref() == Some(&name) {
             self.view.borrow_mut().select_from_mouse(action);
@@ -438,16 +479,15 @@ impl Window {
     }
 
     unsafe fn on_navigation_key(&self, hwnd: HWND, key: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
+        if let Some(action) = selection_key(key, ctrl, shift) {
+            self.select_row(hwnd, action);
+            return true;
+        }
         match (key, ctrl, shift) {
             (VK_BACK, false, false) => self.navigate(hwnd, Move::Backspace),
             (VK_ESCAPE, false, false) => self.set_filter(hwnd, String::new()),
             (VK_SPACE, false, _) => {}
             (VK_RETURN, false, false) => self.open_focused(hwnd),
-            (VK_UP, false, _) => self.select_row(hwnd, SelectionAction::Up { extend: shift }),
-            (VK_DOWN, false, _) => self.select_row(hwnd, SelectionAction::Down { extend: shift }),
-            (VK_HOME, false, false) => self.select_row(hwnd, SelectionAction::Home),
-            (VK_END, false, false) => self.select_row(hwnd, SelectionAction::End),
-            (VK_A, true, false) => self.select_row(hwnd, SelectionAction::All),
             (VK_PRIOR, false, false) => self.on_scroll(hwnd, SB_PAGEUP),
             (VK_NEXT, false, false) => self.on_scroll(hwnd, SB_PAGEDOWN),
             _ => return false,

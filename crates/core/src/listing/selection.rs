@@ -65,21 +65,26 @@ impl Selection {
     }
 
     pub fn apply(&mut self, rows: &[impl Borrow<Entry>], action: SelectionAction) {
+        self.apply_by(rows, |row| &row.borrow().name, action);
+    }
+
+    /// 表示名が重なる一覧では, フルパスなど項目を区別できる値で選ぶ.
+    pub fn apply_by<T>(&mut self, rows: &[T], key: impl Fn(&T) -> &OsStr, action: SelectionAction) {
         let Some(last) = rows.len().checked_sub(1) else {
             return;
         };
-        let index_of = |name: &OsStr| rows.iter().position(|row| row.borrow().name == name);
+        let index_of = |name: &OsStr| rows.iter().position(|row| key(row) == name);
         let focus = || self.focus.as_deref().and_then(index_of);
         let (index, extend) = match action {
             SelectionAction::Select(index) => (index, false),
             SelectionAction::ExtendTo(index) => (index, true),
             SelectionAction::Toggle(index) => {
-                if let Some(row) = rows.get(index).map(Borrow::borrow) {
-                    if !self.names.remove(&row.name) {
-                        self.names.insert(row.name.clone());
+                if let Some(name) = rows.get(index).map(&key) {
+                    if !self.names.remove(name) {
+                        self.names.insert(name.to_os_string());
                     }
-                    self.anchor = Some(row.name.clone());
-                    self.focus = Some(row.name.clone());
+                    self.anchor = Some(name.to_os_string());
+                    self.focus = Some(name.to_os_string());
                 }
                 return;
             }
@@ -88,15 +93,15 @@ impl Selection {
             SelectionAction::Home => (0, false),
             SelectionAction::End => (last, false),
             SelectionAction::All => {
-                self.names = rows.iter().map(|entry| entry.borrow().name.clone()).collect();
+                self.names = rows.iter().map(|row| key(row).to_os_string()).collect();
                 if focus().is_none() {
-                    self.anchor = Some(rows[0].borrow().name.clone());
+                    self.anchor = Some(key(&rows[0]).to_os_string());
                     self.focus = self.anchor.clone();
                 }
                 return;
             }
         };
-        let Some(row) = rows.get(index).map(Borrow::borrow) else {
+        let Some(name) = rows.get(index).map(&key) else {
             return;
         };
         let anchor = if extend {
@@ -104,11 +109,11 @@ impl Selection {
         } else {
             index
         };
-        self.anchor = Some(rows[anchor].borrow().name.clone());
-        self.focus = Some(row.name.clone());
+        self.anchor = Some(key(&rows[anchor]).to_os_string());
+        self.focus = Some(name.to_os_string());
         self.names = rows[anchor.min(index)..=anchor.max(index)]
             .iter()
-            .map(|entry| entry.borrow().name.clone())
+            .map(|row| key(row).to_os_string())
             .collect();
     }
 }
