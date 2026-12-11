@@ -18,6 +18,7 @@ pub fn log(message: &str) {
         .open(dir.join("tana.log"))
     {
         let time = unsafe { GetLocalTime() };
+        let message = message.replace('\r', "\\r").replace('\n', "\\n");
         let line = format!(
             "{:02}:{:02}:{:02}.{:03} {message}\n",
             time.wHour, time.wMinute, time.wSecond, time.wMilliseconds,

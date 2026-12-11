@@ -1,0 +1,199 @@
+//! 通知領域のアイコンとメニュー. rustyfilesの tray.rs を流用.
+
+use std::cell::Cell;
+use std::sync::mpsc::Receiver;
+use windows::core::{w, Error, Result};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use super::handover::{Request, WM_HANDOVER};
+
+const WM_TRAY: u32 = WM_APP + 2;
+const NIN_KEYSELECT: u32 = NIN_SELECT + 1;
+const NEW_WINDOW: i32 = 1;
+const EXIT: i32 = 2;
+
+pub struct Tray {
+    pub hwnd: HWND,
+    _state: Box<State>,
+}
+
+struct State {
+    icon: HICON,
+    taskbar_created: u32,
+    added: Cell<bool>,
+    version_four: Cell<bool>,
+    requests: Receiver<Request>,
+}
+
+impl Tray {
+    pub unsafe fn new(instance: HINSTANCE, requests: Receiver<Request>) -> Result<Self> {
+        let class = w!("TanaTray");
+        if RegisterClassW(&WNDCLASSW {
+            hInstance: instance,
+            lpfnWndProc: Some(window_proc),
+            lpszClassName: class,
+            ..Default::default()
+        }) == 0
+        {
+            return Err(Error::from_thread());
+        }
+        let state = Box::new(State {
+            icon: square_icon(instance)?,
+            taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
+            added: Cell::new(false),
+            version_four: Cell::new(false),
+            requests,
+        });
+        // トレイとパイプの通知を受ける非表示の窓. Explorerの再起動の通知も受け取る.
+        let hwnd = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            class,
+            w!(""),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(instance),
+            Some(std::ptr::from_ref(&*state).cast()),
+        )?;
+        state.add_icon(hwnd);
+        Ok(Self {
+            hwnd,
+            _state: state,
+        })
+    }
+}
+
+impl Drop for Tray {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyIcon(self.icon);
+        }
+    }
+}
+
+impl State {
+    unsafe fn add_icon(&self, hwnd: HWND) {
+        let mut data = icon_data(hwnd);
+        data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
+        data.uCallbackMessage = WM_TRAY;
+        data.hIcon = self.icon;
+        data.szTip[..4].copy_from_slice(&[b'T'.into(), b'a'.into(), b'n'.into(), b'a'.into()]);
+        self.added.set(Shell_NotifyIconW(NIM_ADD, &data).as_bool());
+        self.version_four.set(false);
+        if self.added.get() {
+            data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+            self.version_four
+                .set(Shell_NotifyIconW(NIM_SETVERSION, &data).as_bool());
+        }
+    }
+}
+
+fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
+    NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: 1,
+        ..Default::default()
+    }
+}
+
+unsafe fn square_icon(instance: HINSTANCE) -> Result<HICON> {
+    const SIDE: usize = 16;
+    let mask = [0u8; (SIDE / 8) * SIDE];
+    let pixels = [0xff50_6dd4u32; SIDE * SIDE];
+    CreateIcon(
+        Some(instance),
+        SIDE as i32,
+        SIDE as i32,
+        1,
+        32,
+        mask.as_ptr(),
+        pixels.as_ptr().cast(),
+    )
+}
+
+unsafe fn menu(hwnd: HWND) {
+    let mut point = POINT::default();
+    if GetCursorPos(&mut point).is_err() {
+        return;
+    }
+    let Ok(menu) = CreatePopupMenu() else {
+        return;
+    };
+    let command = if AppendMenuW(menu, MF_STRING, NEW_WINDOW as usize, w!("New window")).is_ok()
+        && AppendMenuW(menu, MF_STRING, EXIT as usize, w!("Exit")).is_ok()
+    {
+        let _ = SetForegroundWindow(hwnd);
+        TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
+            point.x,
+            point.y,
+            None,
+            hwnd,
+            None,
+        )
+        .0
+    } else {
+        0
+    };
+    let _ = DestroyMenu(menu);
+    // 次に開くメニューがすぐに閉じるようにする(Win32のトレイメニューの約束).
+    let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+    match command {
+        NEW_WINDOW => super::open_default_window(),
+        EXIT => PostQuitMessage(0),
+        _ => {}
+    }
+}
+
+unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_NCCREATE {
+        let create = &*(lp.0 as *const CREATESTRUCTW);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize);
+    }
+    let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
+    let Some(state) = state.as_ref() else {
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    };
+    match msg {
+        WM_TRAY => {
+            match super::util::loword(lp.0 as usize) as u32 {
+                WM_LBUTTONUP | NIN_SELECT | NIN_KEYSELECT => super::show_last_window(),
+                WM_CONTEXTMENU => menu(hwnd),
+                WM_RBUTTONUP if !state.version_four.get() => menu(hwnd),
+                _ => {}
+            }
+        }
+        WM_HANDOVER => {
+            for request in state.requests.try_iter() {
+                let opened = super::open_forwarded_launch(request.launch);
+                let _ = request.reply.send(opened);
+            }
+        }
+        WM_CLOSE => PostQuitMessage(0),
+        WM_ENDSESSION if wp.0 != 0 => PostQuitMessage(0),
+        WM_DESTROY => {
+            if state.added.get() {
+                let _ = Shell_NotifyIconW(NIM_DELETE, &icon_data(hwnd));
+            }
+        }
+        m if m == state.taskbar_created && m != 0 => state.add_icon(hwnd),
+        _ => return DefWindowProcW(hwnd, msg, wp, lp),
+    }
+    LRESULT(0)
+}

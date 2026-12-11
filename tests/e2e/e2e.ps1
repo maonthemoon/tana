@@ -7,14 +7,58 @@ Select-E2ECases $Cases
 $testHome = Join-Path $env:TEMP "tana-e2e\home"
 $log = Join-Path $env:LOCALAPPDATA "Tana\tana.log"
 Set-E2ELog $log
+Set-E2ECaseCleanup -Processes @([IO.Path]::GetFileNameWithoutExtension($Exe))
 $previousHome = $env:TANA_HOME_DIR
+$timePattern = '(?m)^\d{2}:\d{2}:\d{2}\.\d{3} '
 
-Invoke-Case "1 起動" {
+# 窓がなくても, トレイを持つ窓へ通常の終了要求を送れる.
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class TanaE2E
+{
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindow(string className, string title);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+    public static bool CloseTray(uint expectedPid)
+    {
+        var tray = FindWindow("TanaTray", null);
+        uint pid;
+        return tray != IntPtr.Zero && GetWindowThreadProcessId(tray, out pid) != 0
+            && pid == expectedPid && PostMessage(tray, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    }
+}
+"@
+
+$reset = {
+    $env:TANA_HOME_DIR = $previousHome
+    if ($script:E2EProc -and -not $script:E2EProc.HasExited) {
+        $script:E2EProc | Stop-Process -Force -ErrorAction SilentlyContinue
+        $script:E2EProc.WaitForExit(5000) | Out-Null
+    }
+}
+
+function Start-Tana {
     New-Item -ItemType Directory -Force -Path $testHome -ErrorAction Stop | Out-Null
     $env:TANA_HOME_DIR = $testHome
-    $timePattern = '(?m)^\d{2}:\d{2}:\d{2}\.\d{3} '
+    Start-App -Exe $Exe -ReadyWhen { @(Get-AppWindows).Count -gt 0 }
+}
+
+function Focus-TanaWindow($window) {
+    [E2E]::Focus($window.Handle) | Out-Null
+    Wait-Until {
+        @(Get-AppWindows | Where-Object { $_.Handle -eq $window.Handle -and $_.Foreground }).Count -eq 1
+    } 5000
+}
+
+Invoke-Case "1 起動" {
     $openPattern = $timePattern + 'window: open 1 ' + [regex]::Escape($testHome) + '\r?$'
-    $proc = Start-App -Exe $Exe -ReadyWhen { @(Get-AppWindows).Count -gt 0 }
+    $proc = Start-Tana
 
     $windows = @(Get-AppWindows)
     Check "1 窓が1つ開く" ($windows.Count -eq 1)
@@ -34,21 +78,86 @@ Invoke-Case "1 起動" {
         ($window.X + $window.Width) -le ($screen[0] + $screen[2]) -and
         ($window.Y + $window.Height) -le ($screen[1] + $screen[3])
     )
-    [E2E]::Focus($window.Handle) | Out-Null
-    $focused = Wait-Until { @(Get-AppWindows | Where-Object { $_.Handle -eq $window.Handle -and $_.Foreground }).Count -eq 1 } 5000
+    $focused = Focus-TanaWindow $window
     Check "1 窓が前面にある" $focused
     Save-Screen "Tana_home" | Out-Null
     if (-not $focused) { return }
 
     [E2E]::Press($VK.W, $VK.Ctrl)
-    Check "1 Ctrl+Wで窓が閉じる" (Wait-Until { @(Get-AppWindows).Count -eq 0 } 10000)
-    Check "1 プロセスが正常に終わる" (Wait-Until { $proc.HasExited -and $proc.ExitCode -eq 0 } 10000)
+    $closed = Wait-Until { @(Get-AppWindows).Count -eq 0 } 10000
+    Check "1 Ctrl+Wで窓が閉じる" $closed
     Check "1 窓が閉じたことをログに書く" ((Get-CaseLog) -cmatch ($timePattern + 'window: close 1\r?$'))
-} {
-    $env:TANA_HOME_DIR = $previousHome
-    if ($script:E2EProc -and -not $script:E2EProc.HasExited) {
-        $script:E2EProc | Stop-Process -Force -ErrorAction SilentlyContinue
+    if (-not $closed) { return }
+
+    Check "1 トレイ用の窓に終了を送れる" ([TanaE2E]::CloseTray($proc.Id))
+    Check "1 プロセスが正常に終わる" (Wait-Until { $proc.HasExited -and $proc.ExitCode -eq 0 } 10000)
+    Check "1 終了をログに書く" ((Get-CaseLog) -cmatch ($timePattern + 'exit\r?$'))
+} $reset
+
+Invoke-Case "2 起動引数の受け渡し" {
+    Start-Tana | Out-Null
+    $original = @(Get-AppWindows)
+    Check "2 受け渡し前は窓が1つ" ($original.Count -eq 1)
+    if ($original.Count -ne 1) { return }
+
+    $other = Join-Path (Split-Path -Parent $testHome) "other folder"
+    New-Item -ItemType Directory -Force -Path $other -ErrorAction Stop | Out-Null
+    $second = Start-Process -FilePath (Resolve-Path $Exe).Path -ArgumentList ('"{0}"' -f $other) -PassThru
+    Check "2 2つ目のプロセスは5秒以内に正常終了する" (
+        Wait-Until { $second.HasExited -and $second.ExitCode -eq 0 } 5000
+    )
+
+    $otherTitle = Split-Path -Leaf $other
+    Check "2 最初のプロセスに別のフォルダーの窓が増えて2つになる" (Wait-Until {
+        $windows = @(Get-AppWindows)
+        $windows.Count -eq 2 -and
+        @($windows | Where-Object { $_.Handle -eq $original[0].Handle -and $_.Title -ceq $original[0].Title }).Count -eq 1 -and
+        @($windows | Where-Object { $_.Handle -ne $original[0].Handle -and $_.Title -ceq $otherTitle }).Count -eq 1
+    } 10000)
+    $handoverPattern = $timePattern + 'handover: ' + [regex]::Escape($other) + '\r?$'
+    Check "2 受け渡した引数をログに書く" ((Get-CaseLog) -cmatch $handoverPattern)
+} $reset
+
+Invoke-Case "3 窓を増やす 閉じる 開き直す" {
+    $proc = Start-Tana
+    $original = @(Get-AppWindows)
+    Check "3 最初の窓が1つ開く" ($original.Count -eq 1)
+    if ($original.Count -ne 1) { return }
+    $focused = Focus-TanaWindow $original[0]
+    Check "3 最初の窓が前面にある" $focused
+    if (-not $focused) { return }
+
+    [E2E]::Press($VK.N, $VK.Ctrl)
+    $added = Wait-Until {
+        $windows = @(Get-AppWindows)
+        $windows.Count -eq 2 -and
+        @($windows | Where-Object { $_.Handle -eq $original[0].Handle }).Count -eq 1 -and
+        @($windows | Where-Object { $_.Title -ceq $original[0].Title }).Count -eq 2
+    } 10000
+    Check "3 Ctrl+Nで今のフォルダーの窓が1つ増える" $added
+    if (-not $added) { return }
+
+    foreach ($count in @(2, 1)) {
+        $window = @(Get-AppWindows)[0]
+        $focused = Focus-TanaWindow $window
+        Check "3 Ctrl+Wを送る窓が前面にある(残り${count}個)" $focused
+        if (-not $focused) { return }
+        [E2E]::Press($VK.W, $VK.Ctrl)
+        $closed = Wait-Until { @(Get-AppWindows).Count -eq ($count - 1) } 10000
+        Check "3 Ctrl+Wで窓が1つ閉じる(残り$($count - 1)個)" $closed
+        if (-not $closed) { return }
     }
-}
+    Check "3 窓をすべて閉じても最初のプロセスが残る" (-not $proc.HasExited)
+    if ($proc.HasExited) { return }
+
+    $second = Start-Process -FilePath (Resolve-Path $Exe).Path -PassThru
+    Check "3 引数なしの起動で最初のプロセスに窓が開く" (Wait-Until {
+        $windows = @(Get-AppWindows)
+        $windows.Count -eq 1 -and $windows[0].Title -ceq (Split-Path -Leaf $testHome)
+    } 10000)
+    Check "3 起動し直したプロセスは正常に終わる" (
+        Wait-Until { $second.HasExited -and $second.ExitCode -eq 0 } 5000
+    )
+} $reset
 
 Complete-E2E -Logs @($log)

@@ -2,28 +2,44 @@
 
 mod dark;
 mod diag;
+mod handover;
 mod paint;
+mod single_instance;
 mod theme;
+mod tray;
 mod util;
 
-use std::cell::Cell;
-use std::os::windows::ffi::OsStringExt;
+use std::cell::{Cell, RefCell};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
+use std::rc::Rc;
+use tana_core::launch::folder_from_args;
 use tana_core::placement::{initial_window_rect, Rect};
 use windows::core::{w, Error, PCWSTR, Result};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::Storage::FileSystem::GetFullPathNameW;
 use windows::Win32::UI::HiDpi::{
     GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     MDT_EFFECTIVE_DPI,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT, VK_W};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VK_CONTROL, VK_N, VK_SHIFT, VK_W,
+};
 use windows::Win32::UI::Shell::{SHGetKnownFolderPath, FOLDERID_Downloads, KF_FLAG_DONT_VERIFY};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use util::wide_os;
+
+const WINDOW_CLASS: PCWSTR = w!("TanaWindow");
+
+thread_local! {
+    // 前面にした順. 最後に使った窓を閉じたら, その前の窓が末尾に残る.
+    static WINDOWS: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
+    static NEXT_NUMBER: Cell<u32> = const { Cell::new(1) };
+}
 
 struct Window {
     number: u32,
@@ -44,27 +60,45 @@ impl Drop for Window {
 }
 
 pub fn run() {
+    diag::log_crashes();
+    let startup = (|| {
+        let launch = handover::Launch::current().map_err(Error::from)?;
+        let primary = single_instance::acquire(&launch)?;
+        Ok::<_, Error>((launch, primary))
+    })();
+    let (launch, primary) = match startup {
+        Ok((launch, Some(primary))) => (launch, primary),
+        Ok((_, None)) => return,
+        Err(error) => {
+            diag::log(&format!("error: {error}"));
+            std::process::exit(1);
+        }
+    };
     diag::log(&format!(
         "start: Tana {} pid={}",
         env!("CARGO_PKG_VERSION"),
         std::process::id()
     ));
-    diag::log_crashes();
-    if let Err(error) = unsafe { run_window() } {
-        diag::log(&format!("error: {error}"));
-        std::process::exit(1);
-    }
+    let exit_code = match unsafe { run_windows(&primary, launch) } {
+        Ok(()) => 0,
+        Err(error) => {
+            diag::log(&format!("error: {error}"));
+            1
+        }
+    };
+    diag::log("exit");
+    // Windowsがプロセスを片付けるまでミューテックスを保持する.
+    std::process::exit(exit_code);
 }
 
-unsafe fn run_window() -> Result<()> {
+unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Launch) -> Result<()> {
     let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     let instance = HINSTANCE(GetModuleHandleW(None)?.0);
-    let class = w!("TanaWindow");
     if RegisterClassW(&WNDCLASSW {
         hInstance: instance,
         hCursor: LoadCursorW(None, IDC_ARROW)?,
         lpfnWndProc: Some(window_proc),
-        lpszClassName: class,
+        lpszClassName: WINDOW_CLASS,
         style: CS_HREDRAW | CS_VREDRAW,
         ..Default::default()
     }) == 0
@@ -73,21 +107,88 @@ unsafe fn run_window() -> Result<()> {
     }
 
     theme::update_from_windows();
-    let folder = start_folder()?;
+    let (requests, incoming) = std::sync::mpsc::channel();
+    let tray = tray::Tray::new(instance, incoming)?;
+    handover::serve(primary, tray.hwnd, requests)?;
+    open_window(launch_folder(&launch)?)?;
+    let result = message_loop();
+    let windows = WINDOWS.with(|windows| windows.borrow().clone());
+    for hwnd in windows {
+        let _ = DestroyWindow(hwnd);
+    }
+    result
+}
+
+fn launch_folder(launch: &handover::Launch) -> Result<PathBuf> {
+    if let Some(folder) = folder_from_args(&launch.args, &launch.cwd, |arg| {
+        diag::log(&format!("args: ignored {}", arg.to_string_lossy()));
+    }) {
+        full_path(&folder)
+    } else {
+        start_folder()
+    }
+}
+
+fn full_path(path: &std::path::Path) -> Result<PathBuf> {
+    let input: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut output = vec![0u16; 32_768];
+    let written = unsafe { GetFullPathNameW(PCWSTR(input.as_ptr()), Some(&mut output), None) };
+    if written == 0 || written >= output.len() as u32 {
+        return Err(Error::from_thread());
+    }
+    output.truncate(written as usize);
+    Ok(PathBuf::from(std::ffi::OsString::from_wide(&output)))
+}
+
+fn open_forwarded_launch(launch: handover::Launch) -> bool {
+    let args: Vec<_> = launch.args.iter().map(|arg| arg.to_string_lossy()).collect();
+    diag::log(&format!("handover: {}", args.join(" ")));
+    log_open_result(launch_folder(&launch).and_then(open_window))
+}
+
+fn open_default_window() {
+    log_open_result(start_folder().and_then(open_window));
+}
+
+fn log_open_result(result: Result<()>) -> bool {
+    if let Err(error) = result {
+        diag::log(&format!("error: {error}"));
+        return false;
+    }
+    true
+}
+
+unsafe fn show_last_window() {
+    let last = WINDOWS.with(|windows| windows.borrow().last().copied());
+    if let Some(hwnd) = last {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(hwnd);
+    } else {
+        open_default_window();
+    }
+}
+
+fn open_window(folder: PathBuf) -> Result<()> {
+    unsafe { create_window(folder) }
+}
+
+unsafe fn create_window(folder: PathBuf) -> Result<()> {
+    let instance = HINSTANCE(GetModuleHandleW(None)?.0);
     let title = wide_os(folder.file_name().unwrap_or(folder.as_os_str()));
     let (rect, dpi) = startup_placement()?;
-    // WM_NCCREATEからWM_NCDESTROYまで, 窓にこの状態のアドレスを渡す.
-    let window = Window {
-        number: 1,
+    let window = Rc::new(Window {
+        number: NEXT_NUMBER.get(),
         folder,
         dpi: Cell::new(dpi),
         edit: Cell::default(),
         font: Cell::default(),
         edit_brush: Cell::default(),
-    };
+    });
     let hwnd = CreateWindowExW(
         WINDOW_EX_STYLE(0),
-        class,
+        WINDOW_CLASS,
         PCWSTR(title.as_ptr()),
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         rect.left,
@@ -99,37 +200,57 @@ unsafe fn run_window() -> Result<()> {
         Some(instance),
         Some(std::ptr::from_ref(&window).cast()),
     )?;
+    NEXT_NUMBER.set(window.number + 1);
+    WINDOWS.with(|windows| windows.borrow_mut().push(hwnd));
     diag::log(&format!(
         "window: open {} {}",
         window.number,
         window.folder.display()
     ));
     let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+    let _ = SetForegroundWindow(hwnd);
+    Ok(())
+}
 
+unsafe fn message_loop() -> Result<()> {
     let mut msg = MSG::default();
     loop {
         match GetMessageW(&mut msg, None, 0, 0).0 {
-            -1 => {
-                let error = Error::from_thread();
-                let _ = DestroyWindow(hwnd);
-                return Err(error);
-            }
+            -1 => return Err(Error::from_thread()),
             0 => return Ok(()),
             _ => {}
         }
-        // EDITにフォーカスがあるときも, Ctrl+Wを窓に届ける.
-        if (msg.hwnd == hwnd || msg.hwnd == window.edit.get())
-            && msg.message == WM_KEYDOWN
-            && msg.wParam.0 == VK_W.0 as usize
-            && GetKeyState(VK_CONTROL.0 as i32) < 0
-            && GetKeyState(VK_SHIFT.0 as i32) >= 0
-        {
-            SendMessageW(hwnd, WM_CLOSE, None, None);
+        if handle_window_shortcut(&msg) {
             continue;
         }
         let _ = TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+}
+
+unsafe fn handle_window_shortcut(msg: &MSG) -> bool {
+    // EDITにフォーカスがあっても, ショートカットは親の窓に届ける.
+    let key = msg.wParam.0;
+    if msg.message != WM_KEYDOWN
+        || (key != VK_W.0 as usize && key != VK_N.0 as usize)
+        || GetKeyState(VK_CONTROL.0 as i32) >= 0
+        || GetKeyState(VK_SHIFT.0 as i32) < 0
+    {
+        return false;
+    }
+    let hwnd = GetAncestor(msg.hwnd, GA_ROOT);
+    if !WINDOWS.with(|windows| windows.borrow().contains(&hwnd)) {
+        return false;
+    }
+    if key == VK_W.0 as usize {
+        SendMessageW(hwnd, WM_CLOSE, None, None);
+    } else {
+        let window = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Window;
+        if let Some(window) = window.as_ref() {
+            log_open_result(open_window(window.folder.clone()));
+        }
+    }
+    true
 }
 
 fn start_folder() -> Result<PathBuf> {
@@ -178,12 +299,23 @@ unsafe extern "system" fn window_proc(
 ) -> LRESULT {
     if msg == WM_NCCREATE {
         let create = &*(lp.0 as *const CREATESTRUCTW);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize);
+        let window = &*create.lpCreateParams.cast::<Rc<Window>>();
+        // 窓が持つ参照はWM_NCDESTROYで解放する.
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, Rc::into_raw(window.clone()) as isize);
     }
     let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Window;
-    let Some(window) = state.as_ref() else {
+    if state.is_null() {
         return DefWindowProcW(hwnd, msg, wp, lp);
-    };
+    }
+    if msg == WM_NCDESTROY {
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        WINDOWS.with(|windows| windows.borrow_mut().retain(|&window| window != hwnd));
+        drop(Rc::from_raw(state));
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    // Win32 APIの呼び出し中に窓が閉じても, この処理の間は状態を使える.
+    Rc::increment_strong_count(state);
+    let window = Rc::from_raw(state);
     match msg {
         WM_CREATE => {
             let path = wide_os(window.folder.as_os_str());
@@ -233,10 +365,20 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_SETTINGCHANGE | WM_THEMECHANGED => {
-            if theme::update_from_windows() {
-                window.update_edit_brush();
-                dark::apply(hwnd);
-            }
+            theme::update_from_windows();
+            window.update_edit_brush();
+            dark::apply(hwnd);
+            let _ = InvalidateRect(Some(hwnd), None, false);
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        WM_ACTIVATE if util::loword(wp.0) != WA_INACTIVE as u16 => {
+            WINDOWS.with(|windows| {
+                let mut windows = windows.borrow_mut();
+                if let Some(index) = windows.iter().position(|&window| window == hwnd) {
+                    windows.remove(index);
+                    windows.push(hwnd);
+                }
+            });
             DefWindowProcW(hwnd, msg, wp, lp)
         }
         // 読み取り専用のEDITはWM_CTLCOLORSTATICで色を問い合わせる.
@@ -253,12 +395,7 @@ unsafe extern "system" fn window_proc(
             if !window.edit.get().is_invalid() {
                 diag::log(&format!("window: close {}", window.number));
             }
-            PostQuitMessage(0);
             LRESULT(0)
-        }
-        WM_NCDESTROY => {
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-            DefWindowProcW(hwnd, msg, wp, lp)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
