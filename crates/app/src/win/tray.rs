@@ -197,6 +197,7 @@ unsafe fn window_proc_inner(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         WM_TIMER if wp.0 == super::file_ui::TIMER => super::file_ui::update(),
         super::icons::WM_ICONS_READY => super::redraw_icons(),
         super::dict::WM_DICT_READY => super::refresh_filters(),
+        super::favorites::WM_CONFIG_READY => super::favorites::receive(),
         WM_CLOSE => PostQuitMessage(0),
         WM_ENDSESSION if wp.0 != 0 => PostQuitMessage(0),
         WM_DESTROY => {

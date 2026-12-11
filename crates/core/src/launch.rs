@@ -44,6 +44,12 @@ pub fn target_from_args_with(
     target
 }
 
+/// 左にFavoritesの欄を出して始めるか(F72). 引数なしの起動だけ出す.
+/// `Tana.exe <パス>`とhikidashiから開くとき(パスを渡す)は出さない. 空の引数は無いものとして扱う.
+pub fn starts_with_favorites(args: &[OsString]) -> bool {
+    args.iter().all(|arg| arg.is_empty())
+}
+
 /// 起動引数で頼まれたこと.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Command {
@@ -190,6 +196,14 @@ mod tests {
         assert_eq!(command_from_args(&[OsString::from("--settings")], cwd), Command::Settings);
         assert_eq!(command_from_args(&[], cwd), Command::Open);
         assert_eq!(command_from_args(&[OsString::from("src"), OsString::from("--other")], cwd), Command::Open);
+    }
+
+    #[test]
+    fn only_a_launch_without_arguments_starts_with_favorites() {
+        assert!(starts_with_favorites(&[]));
+        assert!(starts_with_favorites(&[OsString::new()]));
+        assert!(!starts_with_favorites(&[OsString::from("C:\\Work")]));
+        assert!(!starts_with_favorites(&[OsString::from("C:\\missing folder")]));
     }
 
     #[test]

@@ -11,3 +11,4 @@ crates/app/src/win/icons.rs	crates/app/src/win/icons.rs	90eb73807021	6b6c58f31f0
 crates/app/src/win/dict.rs	crates/app/src/win/dict.rs	90eb73807021	6b6c58f31f0f	SKK辞書の読み込みとEUC-JPの変換
 crates/core/src/box_folder.rs	crates/app/src/win/indexer.rs	90eb73807021	6b6c58f31f0f	Box Driveの根の設定を読む
 crates/app/src/win/box_folder.rs	crates/app/src/win/indexer.rs	90eb73807021	6b6c58f31f0f	Box Driveの根の確認と索引の写し
+crates/app/src/win/ime_inline.rs	crates/app/src/win/ime_inline.rs	01e584e960c5	81e58beb7425	日本語入力の変換中の文字を入力欄の中に描く(K123. 棚のF106)

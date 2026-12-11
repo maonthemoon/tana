@@ -6,6 +6,9 @@ use std::ffi::{OsStr, OsString};
 use crate::fileops::case_key;
 use crate::listing::{Dict, NameFilter};
 
+mod dropdown;
+pub use dropdown::{Dropdown, DropdownAction, DropdownKey};
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Favorites {
     folders: Vec<String>,

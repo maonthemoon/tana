@@ -33,7 +33,8 @@ impl Window {
         let mut client = RECT::default();
         let _ = GetClientRect(hwnd, &mut client);
         let view = self.view.borrow();
-        paint::Layout::new(client, self.dpi.get(), view.rows.len(), !view.navigation.filter().is_empty())
+        paint::Layout::new(client, self.dpi.get(), view.rows.len(), !view.navigation.filter().is_empty(),
+            self.pane_left())
     }
 
     pub unsafe fn refresh_list(&self, hwnd: HWND) {

@@ -39,7 +39,7 @@ impl Launch {
 }
 
 pub struct Request {
-    pub target: Result<tana_core::launch::LaunchTarget>,
+    pub target: Result<super::Opening>,
     pub reply: Sender<bool>,
 }
 

@@ -657,7 +657,28 @@ unsafe fn draw_button(
         (false, true) => c.accent,
         (false, false) => c.field,
     };
-    let border = if focused { c.accent } else { c.border };
+    let text = if primary && !pressed { 0x141413 } else { c.text };
+    draw_colored_button(hdc, bounds, label, bg, text, None, focused, dpi);
+}
+
+/// 色を指定してボタンを描く. `edge`を渡さなければ, 枠はフォーカスのときアクセントの色, ほかは境界の色.
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn draw_colored_button(
+    hdc: HDC,
+    bounds: RECT,
+    label: &str,
+    bg: u32,
+    text: u32,
+    edge: Option<u32>,
+    focused: bool,
+    dpi: u32,
+) {
+    let c = pal();
+    let border = match edge {
+        Some(edge) if !focused => edge,
+        _ if focused => c.accent,
+        _ => c.border,
+    };
     fill(hdc, &bounds, c.bg);
     let old_pen = SelectObject(hdc, GetStockObject(DC_PEN));
     let old_brush = SelectObject(hdc, GetStockObject(DC_BRUSH));
@@ -667,7 +688,6 @@ unsafe fn draw_button(
     let _ = RoundRect(hdc, bounds.left, bounds.top, bounds.right, bounds.bottom, corner, corner);
     SelectObject(hdc, old_brush);
     SelectObject(hdc, old_pen);
-    let text = if primary && !pressed { 0x141413 } else { c.text };
     draw_text(hdc, label, text, bounds, DT_CENTER);
     if focused {
         let gap = scale(3, dpi);
@@ -676,7 +696,7 @@ unsafe fn draw_button(
     }
 }
 
-unsafe fn paint_window(hwnd: HWND, font: HFONT, draw: impl FnOnce(HDC, RECT)) {
+pub(super) unsafe fn paint_window(hwnd: HWND, font: HFONT, draw: impl FnOnce(HDC, RECT)) {
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut ps);
     let mut client = RECT::default();
@@ -693,7 +713,7 @@ fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
     RECT { left, top, right, bottom }
 }
 
-unsafe fn window_state<T>(hwnd: HWND) -> Option<Rc<T>> {
+pub(super) unsafe fn window_state<T>(hwnd: HWND) -> Option<Rc<T>> {
     let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const T;
     if state.is_null() {
         return None;
@@ -702,7 +722,7 @@ unsafe fn window_state<T>(hwnd: HWND) -> Option<Rc<T>> {
     Some(Rc::from_raw(state))
 }
 
-unsafe fn message_state<T>(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<Rc<T>> {
+pub(super) unsafe fn message_state<T>(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<Rc<T>> {
     if msg == WM_NCCREATE {
         let create = &*(lp.0 as *const CREATESTRUCTW);
         let state = &*create.lpCreateParams.cast::<Rc<T>>();

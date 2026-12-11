@@ -9,11 +9,15 @@ mod diag;
 mod dict;
 mod drag_drop;
 mod drag_out;
+mod fav_dialog;
+mod favorites;
+mod favorites_ui;
 mod file_ui;
 mod fileops;
 mod folder_view;
 mod handover;
 mod icons;
+mod ime_inline;
 mod list_input;
 mod netprobe;
 mod open_file;
@@ -38,7 +42,7 @@ use std::time::{Duration, Instant};
 use folder_view::{FolderView, HIGHLIGHT_TIMER, LOADING_TIMER, READ_TIMER};
 use list_input::WM_HIDDEN_CHANGED;
 use read_folder::WM_FOLDER_READ;
-use tana_core::launch::{target_from_args_with, LaunchTarget};
+use tana_core::launch::{starts_with_favorites, target_from_args_with, LaunchTarget};
 use tana_core::placement::{initial_window_rect, Rect};
 use windows::core::{w, Error, PCWSTR, Result};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -53,14 +57,19 @@ use windows::Win32::UI::HiDpi::{
     MDT_EFFECTIVE_DPI,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_L, VK_MENU, VK_N, VK_SHIFT, VK_W,
+    GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_D, VK_ESCAPE, VK_L, VK_MENU, VK_N, VK_SHIFT, VK_W,
 };
-use windows::Win32::UI::Shell::{SHGetKnownFolderPath, FOLDERID_Downloads, KF_FLAG_DONT_VERIFY};
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, SHGetKnownFolderPath, FOLDERID_Downloads,
+    KF_FLAG_DONT_VERIFY,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use util::wide_os;
 
 const FILE_STATUS_TIMER: usize = 4;
+/// `TrackMouseEvent`の`TME_LEAVE`で届く. windowsクレートのこの機能の組み合わせには定数がない.
+const WM_MOUSELEAVE: u32 = 0x02A3;
 const FILE_STATUS_TIME: Duration = Duration::from_secs(3);
 const WINDOW_CLASS: PCWSTR = w!("TanaWindow");
 
@@ -89,8 +98,17 @@ struct Window {
     completions: Cell<HWND>,
     address: RefCell<address::Address>,
     writing_address: Cell<bool>,
+    /// パスの欄の下のFavoritesの一覧(子の窓).
+    dropdown: Cell<HWND>,
+    favorites: RefCell<favorites_ui::FavoritesView>,
     font: Cell<HFONT>,
     edit_brush: Cell<HBRUSH>,
+}
+
+/// 窓を開くときの行き先と, 左にFavoritesの欄を出して始めるか(F72).
+pub struct Opening {
+    pub target: LaunchTarget,
+    pub favorites: bool,
 }
 
 impl Drop for Window {
@@ -137,7 +155,7 @@ pub fn run() {
 
 unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Launch) -> Result<()> {
     let _ole = drag_drop::Ole::initialize()?;
-    let target = launch_target(&launch)?;
+    let opening = launch_target(&launch)?;
     let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     let instance = HINSTANCE(GetModuleHandleW(None)?.0);
     if RegisterClassW(&WNDCLASSW {
@@ -154,13 +172,16 @@ unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Laun
 
     theme::update_from_windows();
     operation_windows::register(instance)?;
+    favorites_ui::register(instance)?;
+    fav_dialog::register(instance)?;
     let (requests, incoming) = std::sync::mpsc::channel();
     let tray = tray::Tray::new(instance, incoming)?;
     file_ui::initialize(tray.hwnd).map_err(Error::from)?;
     icons::initialize(tray.hwnd);
+    favorites::start(tray.hwnd);
     handover::serve(primary, tray.hwnd, requests)?;
     ui_watch::start();
-    create_window(target)?;
+    create_window(opening)?;
     dict::start(tray.hwnd);
     let result = message_loop();
     let windows = WINDOWS.with(|windows| windows.borrow().clone());
@@ -170,7 +191,8 @@ unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Laun
     result
 }
 
-fn launch_target(launch: &handover::Launch) -> Result<LaunchTarget> {
+fn launch_target(launch: &handover::Launch) -> Result<Opening> {
+    let favorites = starts_with_favorites(&launch.args);
     if let Some(target) = target_from_args_with(&launch.args, &launch.cwd, |arg| {
         diag::log(&format!("args: ignored {}", arg.to_string_lossy()));
     }, |path| {
@@ -184,9 +206,9 @@ fn launch_target(launch: &handover::Launch) -> Result<LaunchTarget> {
             address::Target::Unavailable(_) => None,
         }
     }) {
-        Ok(target)
+        Ok(Opening { target, favorites })
     } else {
-        Ok(LaunchTarget { folder: start_folder()?, select: None })
+        Ok(Opening { target: LaunchTarget { folder: start_folder()?, select: None }, favorites })
     }
 }
 
@@ -201,14 +223,17 @@ fn full_path(path: &std::path::Path) -> Result<PathBuf> {
     Ok(PathBuf::from(std::ffi::OsString::from_wide(&output)))
 }
 
-fn forwarded_target(launch: handover::Launch) -> Result<LaunchTarget> {
+fn forwarded_target(launch: handover::Launch) -> Result<Opening> {
     let args: Vec<_> = launch.args.iter().map(|arg| arg.to_string_lossy()).collect();
     diag::log(&format!("handover: {}", args.join(" ")));
     launch_target(&launch)
 }
 
+/// 窓がないときにトレイから開くときと, トレイの`New window`. Downloadsを左の欄を出して開く(F72).
 fn open_default_window() {
-    log_open_result(start_folder().and_then(open_window));
+    log_open_result(start_folder().and_then(|folder| {
+        open_target(Opening { target: LaunchTarget { folder, select: None }, favorites: true })
+    }));
 }
 
 fn log_open_result(result: Result<()>) -> bool {
@@ -231,15 +256,30 @@ unsafe fn show_last_window() {
     }
 }
 
+/// `Ctrl+N`など. 左の欄は出さない.
 fn open_window(folder: PathBuf) -> Result<()> {
-    open_target(LaunchTarget { folder, select: None })
+    open_target(Opening { target: LaunchTarget { folder, select: None }, favorites: false })
 }
 
-fn open_target(target: LaunchTarget) -> Result<()> {
-    unsafe { create_window(target) }
+fn open_target(opening: Opening) -> Result<()> {
+    unsafe { create_window(opening) }
 }
 
-unsafe fn create_window(target: LaunchTarget) -> Result<()> {
+/// 棚の窓の状態. `hwnd`が棚の窓でなければ`None`.
+unsafe fn window_of(hwnd: HWND) -> Option<Rc<Window>> {
+    if hwnd.is_invalid() || !WINDOWS.with(|windows| windows.borrow().contains(&hwnd)) {
+        return None;
+    }
+    let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Window;
+    if state.is_null() {
+        return None;
+    }
+    Rc::increment_strong_count(state);
+    Some(Rc::from_raw(state))
+}
+
+unsafe fn create_window(opening: Opening) -> Result<()> {
+    let Opening { target, favorites: column } = opening;
     let instance = HINSTANCE(GetModuleHandleW(None)?.0);
     let view = FolderView::new(&target.folder, target.select);
     let title = view.title();
@@ -262,6 +302,8 @@ unsafe fn create_window(target: LaunchTarget) -> Result<()> {
         completions: Cell::default(),
         address: RefCell::default(),
         writing_address: Cell::default(),
+        dropdown: Cell::default(),
+        favorites: RefCell::new(favorites_ui::FavoritesView::with_column(column)),
         font: Cell::default(),
         edit_brush: Cell::default(),
     });
@@ -291,6 +333,7 @@ unsafe fn create_window(target: LaunchTarget) -> Result<()> {
         window.view.borrow().folder().display()
     ));
     window.view.borrow_mut().start(hwnd);
+    window.start_favorites();
     window.refresh_list(hwnd);
     let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
     let _ = SetForegroundWindow(hwnd);
@@ -309,7 +352,8 @@ unsafe fn message_loop() -> Result<()> {
             _ => {}
         }
         if rename_ui::handle_outside_click(&msg)
-            || operation_windows::handle_key(&msg) || handle_window_shortcut(&msg)
+            || operation_windows::handle_key(&msg) || fav_dialog::handle_key(&msg)
+            || handle_window_shortcut(&msg)
         {
             continue;
         }
@@ -345,6 +389,14 @@ unsafe fn handle_window_shortcut(msg: &MSG) -> bool {
     {
         if msg.wParam.0 == VK_L.0 as usize && GetKeyState(VK_MENU.0 as i32) >= 0 {
             window.focus_address();
+            window.show_dropdown(hwnd);
+            return true;
+        }
+        if msg.wParam.0 == VK_D.0 as usize && GetKeyState(VK_MENU.0 as i32) >= 0 {
+            // 押したままにしても繰り返し足さない.
+            if msg.lParam.0 & (1 << 30) == 0 {
+                window.add_favorite(hwnd);
+            }
             return true;
         }
         if msg.wParam.0 == VK_W.0 as usize {
@@ -357,7 +409,31 @@ unsafe fn handle_window_shortcut(msg: &MSG) -> bool {
             return true;
         }
     }
-    window.on_list_key(hwnd, msg)
+    window.dropdown_key(hwnd, msg) || window.on_list_key(hwnd, msg)
+}
+
+/// パスの欄と絞り込みの欄のサブクラス. 変換中の文字を欄の中に描き(F106), パスの欄を押したらFavoritesを出す(F38).
+unsafe extern "system" fn field_proc(
+    hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, _data: usize,
+) -> LRESULT {
+    if msg == WM_NCDESTROY {
+        ime_inline::clear(hwnd);
+        let _ = RemoveWindowSubclass(hwnd, Some(field_proc), id);
+        return DefSubclassProc(hwnd, msg, wp, lp);
+    }
+    if let Some(result) = ime_inline::subclass_message(hwnd, msg, wp, lp) {
+        return result;
+    }
+    let result = DefSubclassProc(hwnd, msg, wp, lp);
+    if msg == WM_LBUTTONDOWN {
+        let parent = GetParent(hwnd).unwrap_or_default();
+        if let Some(window) = window_of(parent) {
+            if window.edit.get() == hwnd && !window.dropdown_open() {
+                window.show_dropdown(parent);
+            }
+        }
+    }
+    result
 }
 
 unsafe fn redraw_icons() {
@@ -508,9 +584,18 @@ unsafe fn window_proc_inner(
             ) else {
                 return LRESULT(-1);
             };
+            let Ok(dropdown) = favorites_ui::create_dropdown(hwnd, instance) else {
+                return LRESULT(-1);
+            };
+            for field in [edit, filter_edit] {
+                if !SetWindowSubclass(field, Some(field_proc), 0, 0).as_bool() {
+                    diag::log("error: subclassing an edit field");
+                }
+            }
             window.edit.set(edit);
             window.filter_edit.set(filter_edit);
             window.completions.set(completions);
+            window.dropdown.set(dropdown);
             window.scrollbar.set(scrollbar);
             window.update_font();
             window.update_edit_brush();
@@ -568,7 +653,8 @@ unsafe fn window_proc_inner(
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
-            paint::paint(hwnd, window.font.get(), window.dpi.get(), &window.view.borrow());
+            let side = window.paint_side();
+            paint::paint(hwnd, window.font.get(), window.dpi.get(), &window.view.borrow(), &side);
             LRESULT(0)
         }
         WM_DRAWITEM if lp.0 != 0 => {
@@ -581,10 +667,23 @@ unsafe fn window_proc_inner(
         }
         WM_COMMAND if lp.0 == window.edit.get().0 as isize => {
             match (wp.0 >> 16) as u32 {
-                EN_CHANGE => window.address_changed(hwnd, false),
-                EN_KILLFOCUS => window.address_changed(hwnd, true),
+                EN_CHANGE => {
+                    let typed = !window.writing_address.get();
+                    window.address_changed(hwnd, false);
+                    if typed {
+                        window.dropdown_query_changed(hwnd);
+                    }
+                }
+                EN_KILLFOCUS => {
+                    window.address_changed(hwnd, true);
+                    window.address_lost_focus();
+                }
                 _ => {}
             }
+            LRESULT(0)
+        }
+        favorites::WM_FAVORITES_CHANGED => {
+            window.favorites_changed(hwnd);
             LRESULT(0)
         }
         WM_COMMAND if lp.0 == window.filter_edit.get().0 as isize && (wp.0 >> 16) as u32 == EN_CHANGE => {
@@ -687,11 +786,22 @@ unsafe fn window_proc_inner(
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             window.cancel_context_menu(hwnd);
-            window.on_list_click(hwnd, wp, lp, msg == WM_LBUTTONDBLCLK);
+            let (x, y) = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
+            if !window.favorites_click(hwnd, x, y) {
+                window.on_list_click(hwnd, wp, lp, msg == WM_LBUTTONDBLCLK);
+            }
             LRESULT(0)
         }
         WM_MOUSEMOVE if wp.0 & 1 != 0 => {
             window.on_list_drag(hwnd, lp);
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            window.column_hover(hwnd, lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            window.column_leave(hwnd);
             LRESULT(0)
         }
         WM_LBUTTONUP => {
@@ -792,14 +902,18 @@ impl Window {
         if edit.is_invalid() || GetClientRect(hwnd, &mut client).is_err() {
             return;
         }
+        let left = self.pane_left();
         for (field, rect) in [
-            (edit, paint::edit_rect(client.right, self.dpi.get())),
-            (self.filter_edit.get(), paint::filter_edit_rect(client.right, self.dpi.get())),
+            (edit, paint::edit_rect(left, client.right, self.dpi.get())),
+            (self.filter_edit.get(), paint::filter_edit_rect(left, client.right, self.dpi.get())),
         ] {
             let _ = MoveWindow(field, rect.left, rect.top, rect.right - rect.left,
                 rect.bottom - rect.top, true);
         }
         self.layout_completions(hwnd);
+        if self.dropdown_open() {
+            self.update_dropdown(hwnd);
+        }
     }
 
     unsafe fn update_font(&self) {

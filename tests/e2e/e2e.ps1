@@ -63,7 +63,8 @@ public static class TanaE2E
     {
         int dpi = (int)GetDpiForWindow(window);
         int top = (64 * dpi + 48) / 96, height = (28 * dpi + 48) / 96;
-        var point = new Point { X = (80 * dpi + 48) / 96, Y = top + row * height + height / 2 };
+        // 引数なしで開いた窓は左にFavoritesの欄(170px. F72)が出て一覧が右へずれるので, 欄があってもなくても一覧の中になる横の位置にする.
+        var point = new Point { X = (250 * dpi + 48) / 96, Y = top + row * height + height / 2 };
         if (dpi == 0 || !ClientToScreen(window, ref point)) throw new InvalidOperationException("ListPoint");
         return new[] { point.X, point.Y };
     }
@@ -1443,6 +1444,171 @@ Invoke-Case "24 許可したWindowsのメニュー項目" {
     if (-not $shown) { return }
     Save-Screen "24_windows_menu"
     Check "24 Escでメニューを閉じる" (Close-TanaContextMenu $window)
+} $reset
+
+# config.toml の [favorites] folders を読む. TOMLの文字は '...'(そのまま)と "..."(\ で始まる書き方)の両方がある.
+# 棚が書き換えている途中で読めないときは空として扱い, Wait-Until に読み直させる.
+function Get-FavoriteFolders([string]$Config) {
+    try { $text = [IO.File]::ReadAllText($Config) } catch { return @() }
+    $list = [regex]::Match($text, '(?ms)^\s*folders\s*=\s*\[(.*?)\]')
+    if (-not $list.Success) { return @() }
+    $items = [regex]::Matches($list.Groups[1].Value, "'([^']*)'|`"((?:[^`"\\]|\\.)*)`"")
+    @($items | ForEach-Object {
+        if ($_.Groups[1].Success) { $_.Groups[1].Value } else { [regex]::Replace($_.Groups[2].Value, '\\(.)', '$1') }
+    })
+}
+
+function Wait-AddressFocus($Window) {
+    Wait-Until {
+        $focused = [TanaE2E]::FocusedControl($Window.Handle)
+        $focused -ne [IntPtr]::Zero -and $focused -ne $Window.Handle -and [TanaE2E]::AllTextSelected($focused)
+    } 5000
+}
+
+function Get-ConfirmWindows { @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaConfirm" }) }
+
+Invoke-Case "25 Favorites" {
+    $fixture = Join-Path $env:TEMP "tana-e2e\favorites-$PID"
+    $fav1 = Join-Path $fixture "fav1"
+    $fav2 = Join-Path $fixture "fav2"
+    $fav3 = Join-Path $fixture "fav3"
+    New-Item -ItemType Directory -Force -Path @($fav1, $fav2, $fav3, $testHome) -ErrorAction Stop | Out-Null
+    $appData = Join-Path $fixture "appdata"
+    $config = Join-Path $appData "Tana\config.toml"
+    # 棚が見るAPPDATAだけをテスト用に変え, 普段の設定を触らない.
+    $previousAppData = $env:APPDATA
+    try {
+        $env:APPDATA = $appData
+        $env:TANA_HOME_DIR = $testHome
+        $env:TANA_E2E = "1"
+        $fav1View = '^view: 1 ' + [regex]::Escape($fav1) + ' sort='
+        Start-App -Exe $Exe -ArgumentList @('"{0}"' -f $fav1) -ReadyWhen {
+            @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaWindow" }).Count -eq 1 -and (Get-ListingView) -cmatch $fav1View
+        } | Out-Null
+    } finally {
+        $env:APPDATA = $previousAppData
+    }
+    $window = @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaWindow" })[0]
+    $ready = Focus-TanaWindow $window
+    Check "25 fav1の窓が前面にある" $ready
+    if (-not $ready) { return }
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.D, $VK.Ctrl)
+    $added = Wait-Until { (Get-LogFrom $offset) -cmatch ($timePattern + 'fav: add ' + [regex]::Escape($fav1) + '\r?$') }
+    Check "25 Ctrl+Dでfav1を足す" $added
+    if (-not $added) { return }
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.D, $VK.Ctrl)
+    Check "25 もう一度Ctrl+Dを押すとfav: dupになる" (Wait-Until {
+        (Get-LogFrom $offset) -cmatch ($timePattern + 'fav: dup ' + [regex]::Escape($fav1) + '\r?$')
+    })
+
+    foreach ($folder in @($fav2, $fav3)) {
+        $name = Split-Path -Leaf $folder
+        $moved = Open-TransferFolder $folder $window
+        Check "25 ${name}へ移る" $moved
+        if (-not $moved) { return }
+        $offset = Get-LogEnd
+        [E2E]::Press($VK.D, $VK.Ctrl)
+        $added = Wait-Until { (Get-LogFrom $offset) -cmatch ($timePattern + 'fav: add ' + [regex]::Escape($folder) + '\r?$') }
+        Check "25 Ctrl+Dで${name}を足す" $added
+        if (-not $added) { return }
+    }
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.L, $VK.Ctrl)
+    $shown = (Wait-AddressFocus $window) -and (Wait-Until {
+        (Get-LogFrom $offset) -cmatch ($timePattern + 'favs: show dropdown fav1\|fav2\|fav3\r?$')
+    })
+    Check "25 Ctrl+Lでパスの欄の下にfav1, fav2, fav3を出す" $shown
+    if (-not $shown) { return }
+    Save-Screen "25_favorites_dropdown" | Out-Null
+
+    $offset = Get-LogEnd
+    [E2E]::Type("fav2")
+    $narrowed = Wait-Until { (Get-LogFrom $offset) -cmatch ($timePattern + 'favs: show dropdown fav2\r?$') }
+    Check "25 fav2と打つとfav2だけに絞る" $narrowed
+    if (-not $narrowed) { return }
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Down)
+    [E2E]::Press($VK.Enter)
+    $opened = Wait-Until {
+        (Get-LogFrom $offset) -cmatch ($timePattern + 'fav: open ' + [regex]::Escape($fav2) + '\r?$') -and
+        (Get-ListingView) -cmatch ('^view: 1 ' + [regex]::Escape($fav2) + ' sort=')
+    }
+    Check "25 ↓とEnterでfav2へ移る" $opened
+    if (-not $opened) { return }
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.L, $VK.Ctrl)
+    if (-not (Wait-AddressFocus $window)) { Check "25 Ctrl+Lでパスの欄へ移る" $false; return }
+    [E2E]::Press($VK.Down)
+    [E2E]::Press($VK.Down, $VK.Alt)
+    $moved = Wait-Until { (Get-LogFrom $offset) -cmatch ($timePattern + 'fav: move ' + [regex]::Escape($fav1) + ' 0->1\r?$') }
+    Check "25 ↓とAlt+↓でfav1を1つ下へ動かす" $moved
+    if (-not $moved) { return }
+    $reordered = Wait-Until { ((Get-FavoriteFolders $config) -join '|') -ceq (@($fav2, $fav1, $fav3) -join '|') }
+    Check "25 config.tomlのfoldersがfav2, fav1, fav3の順になる" $reordered
+    if (-not $reordered) { return }
+
+    $removePattern = $timePattern + 'dialog: fav-remove ' + [regex]::Escape($fav2) +
+        ' cancel=-?\d+,-?\d+,-?\d+,-?\d+ remove=(-?\d+),(-?\d+),(-?\d+),(-?\d+)\r?$'
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.L, $VK.Ctrl)
+    if (-not (Wait-AddressFocus $window)) { Check "25 もう一度Ctrl+Lでパスの欄へ移る" $false; return }
+    $edit = [TanaE2E]::FocusedControl($window.Handle)
+    [E2E]::Press($VK.Down)
+    [E2E]::Press($VK.Delete)
+    $asked = Wait-Until {
+        (Get-LogFrom $offset) -cmatch $removePattern -and
+        @(Get-ConfirmWindows | Where-Object { $_.Foreground }).Count -eq 1
+    }
+    Check "25 ↓とDelでfav2を外すかを確かめる画面を出す" $asked
+    if (-not $asked) { return }
+    Save-Screen "25_favorites_remove" | Out-Null
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Esc)
+    $kept = Wait-Until {
+        (Get-ConfirmWindows).Count -eq 0 -and [TanaE2E]::FocusedControl($window.Handle) -eq $edit
+    }
+    Start-Sleep -Milliseconds 500
+    Check "25 Escでは何も外さない" (
+        $kept -and -not ((Get-LogFrom $offset) -cmatch 'fav: remove ') -and
+        ((Get-FavoriteFolders $config) -join '|') -ceq (@($fav2, $fav1, $fav3) -join '|')
+    )
+    if (-not $kept) { return }
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Delete)
+    $asked = Wait-Until {
+        (Get-LogFrom $offset) -cmatch $removePattern -and
+        @(Get-ConfirmWindows | Where-Object { $_.Foreground }).Count -eq 1
+    }
+    Check "25 もう一度Delで確かめる画面を出す" $asked
+    if (-not $asked) { return }
+    $button = [regex]::Match((Get-LogFrom $offset), $removePattern)
+    $x = [int](([int]$button.Groups[1].Value + [int]$button.Groups[3].Value) / 2)
+    $y = [int](([int]$button.Groups[2].Value + [int]$button.Groups[4].Value) / 2)
+    [E2E]::Click($x, $y, $false)
+    $removed = Wait-Until {
+        (Get-LogFrom $offset) -cmatch ($timePattern + 'fav: remove ' + [regex]::Escape($fav2) + '\r?$') -and
+        ((Get-FavoriteFolders $config) -join '|') -ceq (@($fav1, $fav3) -join '|')
+    }
+    Check "25 Removeを押すとfav2を外してconfig.tomlから消す" $removed
+    if (-not $removed) { return }
+
+    $offset = Get-LogEnd
+    $second = Start-Process -FilePath (Resolve-Path $Exe).Path -PassThru
+    $column = Wait-Until {
+        @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaWindow" }).Count -eq 2 -and
+        (Get-LogFrom $offset) -cmatch ($timePattern + 'favs: show column fav1\|fav3\r?$')
+    }
+    Check "25 引数なしで開いた2つ目の窓は左にFavoritesの欄を出す" $column
+    Check "25 2つ目のプロセスは受け渡して正常に終わる" (Wait-Until { $second.HasExited -and $second.ExitCode -eq 0 } 5000)
+    if ($column) { Save-Screen "25_favorites_column" | Out-Null }
 } $reset
 
 Complete-E2E -Logs @($log)

@@ -127,6 +127,11 @@ pub unsafe fn draw(hdc: HDC, entry: &Entry, x: i32, y: i32, size: i32) {
     }
 }
 
+/// フォルダーのアイコン. Favoritesの行はディスクを読まずに描く.
+pub(super) unsafe fn draw_folder(hdc: HDC, x: i32, y: i32, size: i32) {
+    draw_kind(hdc, Kind::Folder, x, y, size);
+}
+
 pub(super) unsafe fn draw_file(hdc: HDC, name: &OsStr, x: i32, y: i32, size: i32) {
     let extension = Path::new(name).extension().unwrap_or(OsStr::new(""));
     draw_kind(hdc, Kind::Extension(extension.to_ascii_lowercase()), x, y, size);

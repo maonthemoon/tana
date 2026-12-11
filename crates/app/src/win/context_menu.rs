@@ -128,7 +128,7 @@ impl Window {
         drop(view);
         self.prepare_context_menu(hwnd);
         self.open_context_menu(hwnd, POINT {
-            x: scale(42, self.dpi.get()).min(layout.list_right - 1),
+            x: (layout.left + scale(42, self.dpi.get())).min(layout.list_right - 1),
             y: (layout.rows_top + offset as i32 * layout.row_height + layout.row_height / 2)
                 .min(layout.status_top - 1),
         });

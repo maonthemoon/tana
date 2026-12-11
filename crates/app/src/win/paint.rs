@@ -36,18 +36,29 @@ pub fn edit_colors(hdc: HDC, brush: HBRUSH) -> HBRUSH {
     brush
 }
 
-pub fn path_rect(width: i32, dpi: u32) -> RECT {
+/// 左のFavoritesの欄の幅(F70). 一覧(ペイン)はこの分だけ右へ押される.
+pub fn column_width(dpi: u32) -> i32 {
+    scale(170, dpi)
+}
+
+/// パスの欄の左の`☆`(30×30. F70). `left`はペインの左端.
+pub fn star_rect(left: i32, dpi: u32) -> RECT {
+    RECT { left: left + scale(10, dpi), top: scale(7, dpi), right: left + scale(40, dpi), bottom: scale(37, dpi) }
+}
+
+pub fn path_rect(left: i32, width: i32, dpi: u32) -> RECT {
     let margin = scale(10, dpi);
+    let start = star_rect(left, dpi).right + scale(6, dpi);
     RECT {
-        left: margin,
+        left: start,
         top: scale(6, dpi),
-        right: (width - margin).max(margin),
+        right: (width - margin).max(start),
         bottom: scale(38, dpi),
     }
 }
 
-pub fn edit_rect(width: i32, dpi: u32) -> RECT {
-    let frame = path_rect(width, dpi);
+pub fn edit_rect(left: i32, width: i32, dpi: u32) -> RECT {
+    let frame = path_rect(left, width, dpi);
     let padding = scale(9, dpi);
     let left = frame.left + padding;
     RECT {
@@ -58,12 +69,18 @@ pub fn edit_rect(width: i32, dpi: u32) -> RECT {
     }
 }
 
-fn filter_rect(width: i32, dpi: u32) -> RECT {
-    RECT { top: scale(40, dpi), bottom: scale(68, dpi), ..path_rect(width, dpi) }
+fn filter_rect(left: i32, width: i32, dpi: u32) -> RECT {
+    let margin = scale(10, dpi);
+    RECT {
+        left: left + margin,
+        top: scale(40, dpi),
+        right: (width - margin).max(left + margin),
+        bottom: scale(68, dpi),
+    }
 }
 
-pub fn filter_edit_rect(width: i32, dpi: u32) -> RECT {
-    let frame = filter_rect(width, dpi);
+pub fn filter_edit_rect(left: i32, width: i32, dpi: u32) -> RECT {
+    let frame = filter_rect(left, width, dpi);
     let left = frame.left + scale(9, dpi);
     RECT {
         left,
@@ -102,6 +119,8 @@ pub(super) unsafe fn draw_text(hdc: HDC, text: &str, color: u32, mut rc: RECT, f
 }
 
 pub struct Layout {
+    /// ペイン(パスの欄から一覧まで)の左端. 左にFavoritesの欄を出しているときは, その幅.
+    pub left: i32,
     header_top: i32,
     pub rows_top: i32,
     pub status_top: i32,
@@ -115,7 +134,7 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub fn new(client: RECT, dpi: u32, count: usize, filtering: bool) -> Self {
+    pub fn new(client: RECT, dpi: u32, count: usize, filtering: bool, left: i32) -> Self {
         let s = |px| scale(px, dpi);
         let filter_height = if filtering { 32 } else { 0 };
         let header_top = s(40 + filter_height);
@@ -129,16 +148,16 @@ impl Layout {
         } else {
             0
         };
-        let list_right = (client.right - bar_width).max(0);
-        let columns_right = (list_right - s(14)).max(0);
-        let date_right = (columns_right - s(80)).max(0);
-        let name_right = (date_right - s(150)).max(0);
-        Self { header_top, rows_top, status_top, row_height, list_right, page, scrollbar,
+        let list_right = (client.right - bar_width).max(left);
+        let columns_right = (list_right - s(14)).max(left);
+        let date_right = (columns_right - s(80)).max(left);
+        let name_right = (date_right - s(150)).max(left);
+        Self { left, header_top, rows_top, status_top, row_height, list_right, page, scrollbar,
             name_right, date_right, columns_right }
     }
 
     pub fn header_column(&self, x: i32, y: i32) -> Option<SortColumn> {
-        if y < self.header_top || y >= self.rows_top.min(self.status_top) {
+        if x < self.left || y < self.header_top || y >= self.rows_top.min(self.status_top) {
             return None;
         }
         if x < self.name_right {
@@ -151,7 +170,7 @@ impl Layout {
     }
 
     pub fn hit_row(&self, x: i32, y: i32, top: usize) -> Option<usize> {
-        (x >= 0 && x < self.list_right && y >= self.rows_top && y < self.status_top)
+        (x >= self.left && x < self.list_right && y >= self.rows_top && y < self.status_top)
             .then(|| top + ((y - self.rows_top) / self.row_height) as usize)
     }
 
@@ -159,15 +178,38 @@ impl Layout {
         let s = |px| scale(px, dpi);
         let top = self.rows_top + offset as i32 * self.row_height;
         RECT {
-            left: s(42),
-            right: (self.name_right - s(6)).max(s(43)),
+            left: self.left + s(42),
+            right: (self.name_right - s(6)).max(self.left + s(43)),
             top: top + s(2),
             bottom: (top + self.row_height - s(2)).min(self.status_top),
         }
     }
 }
 
-pub fn paint(hwnd: HWND, font: HFONT, dpi: u32, view: &FolderView) {
+/// 一覧の外側(☆と左のFavoritesの欄)の描き方.
+pub struct Side {
+    /// `☆`をアクセントの色にする(左の欄を出している間).
+    pub star_on: bool,
+    pub column: Option<ColumnPaint>,
+}
+
+/// 左のFavoritesの欄に描くもの.
+pub struct ColumnPaint {
+    /// フォルダーのパス(Favoritesの並び順).
+    pub rows: Vec<String>,
+    /// 今のフォルダーと同じ行.
+    pub current: Option<usize>,
+    /// カーソルのある行と, それが`×`の上か.
+    pub hot: Option<(usize, bool)>,
+}
+
+impl Side {
+    pub fn left(&self, dpi: u32) -> i32 {
+        if self.column.is_some() { column_width(dpi) } else { 0 }
+    }
+}
+
+pub fn paint(hwnd: HWND, font: HFONT, dpi: u32, view: &FolderView, side: &Side) {
     unsafe {
         let mut ps = PAINTSTRUCT::default();
         let hdc = BeginPaint(hwnd, &mut ps);
@@ -176,10 +218,10 @@ pub fn paint(hwnd: HWND, font: HFONT, dpi: u32, view: &FolderView) {
             let buffer = CreateCompatibleDC(Some(hdc));
             let bitmap = CreateCompatibleBitmap(hdc, client.right, client.bottom);
             if buffer.is_invalid() || bitmap.is_invalid() {
-                draw(hdc, client, font, dpi, view);
+                draw(hdc, client, font, dpi, view, side);
             } else {
                 let old = SelectObject(buffer, bitmap.into());
-                draw(buffer, client, font, dpi, view);
+                draw(buffer, client, font, dpi, view, side);
                 let r = ps.rcPaint;
                 let _ = BitBlt(hdc, r.left, r.top, r.right - r.left, r.bottom - r.top,
                     Some(buffer), r.left, r.top, SRCCOPY);
@@ -192,19 +234,24 @@ pub fn paint(hwnd: HWND, font: HFONT, dpi: u32, view: &FolderView) {
     }
 }
 
-unsafe fn draw(hdc: HDC, client: RECT, font: HFONT, dpi: u32, view: &FolderView) {
+unsafe fn draw(hdc: HDC, client: RECT, font: HFONT, dpi: u32, view: &FolderView, side: &Side) {
     let s = |px| scale(px, dpi);
     let colors = pal();
     let filtering = !view.navigation.filter().is_empty();
-    let layout = Layout::new(client, dpi, view.rows.len(), filtering);
+    let left = side.left(dpi);
+    let layout = Layout::new(client, dpi, view.rows.len(), filtering, left);
     let old_font = SelectObject(hdc, font.into());
     SetBkMode(hdc, TRANSPARENT);
     fill(hdc, &client, colors.bg);
-    draw_field_frame(hdc, path_rect(client.right, dpi), dpi, colors.border);
+    if let Some(column) = &side.column {
+        draw_column(hdc, column, dpi, layout.status_top);
+    }
+    draw_star(hdc, star_rect(left, dpi), dpi, side.star_on);
+    draw_field_frame(hdc, path_rect(left, client.right, dpi), dpi, colors.border);
     if filtering {
-        let frame = filter_rect(client.right, dpi);
+        let frame = filter_rect(left, client.right, dpi);
         draw_field_frame(hdc, frame, dpi, colors.accent);
-        let edit = filter_edit_rect(client.right, dpi);
+        let edit = filter_edit_rect(left, client.right, dpi);
         let hint = format!("{} of {} · Esc clears", view.rows.len(), view.filter_total(show_hidden()));
         draw_text(hdc, &hint, colors.text_tertiary,
             RECT { left: edit.right + s(4), right: frame.right - s(9), ..frame },
@@ -227,17 +274,17 @@ unsafe fn draw(hdc: HDC, client: RECT, font: HFONT, dpi: u32, view: &FolderView)
     if head_bottom > head_top {
         let col = |left, right| RECT { left, top: head_top, right, bottom: head_bottom };
         draw_text(hdc, &label("Name", SortColumn::Name), colors.text,
-            col(s(44), layout.name_right), DT_LEFT | DT_END_ELLIPSIS);
+            col(left + s(44), layout.name_right), DT_LEFT | DT_END_ELLIPSIS);
         draw_text(hdc, &label("Modified", SortColumn::Modified), colors.text_secondary,
             col(layout.name_right, layout.date_right), DT_RIGHT);
         draw_text(hdc, "Size", colors.text_secondary,
             col(layout.date_right, layout.columns_right), DT_RIGHT);
-        fill(hdc, &RECT { top: head_bottom - line, bottom: head_bottom, ..client }, colors.border_faint);
+        fill(hdc, &RECT { left, top: head_bottom - line, bottom: head_bottom, ..client }, colors.border_faint);
     }
 
     if layout.status_top > layout.rows_top {
         let saved = SaveDC(hdc);
-        IntersectClipRect(hdc, 0, layout.rows_top, layout.list_right, layout.status_top);
+        IntersectClipRect(hdc, left, layout.rows_top, layout.list_right, layout.status_top);
         draw_rows(hdc, &layout, dpi, view);
         let _ = RestoreDC(hdc, saved);
     }
@@ -281,6 +328,238 @@ pub unsafe fn completions(hdc: HDC, bounds: RECT, font: HFONT, dpi: u32,
     SelectObject(hdc, old_font);
 }
 
+/// 見出しと薄い字のパスに使う小さい字(11px).
+pub fn small_font(dpi: u32) -> HFONT {
+    let mut lf = LOGFONTW {
+        lfHeight: -scale(11, dpi),
+        lfWeight: FW_NORMAL.0 as i32,
+        lfCharSet: DEFAULT_CHARSET,
+        lfQuality: CLEARTYPE_QUALITY,
+        ..Default::default()
+    };
+    let face = w!("Yu Gothic UI");
+    let name = unsafe { face.as_wide() };
+    lf.lfFaceName[..name.len()].copy_from_slice(name);
+    unsafe { CreateFontIndirectW(&lf) }
+}
+
+/// Favoritesの見出し(`Favorites`と`Alt+↑/↓ to reorder`)を小さい字で描く.
+unsafe fn draw_small(hdc: HDC, dpi: u32, draw: impl FnOnce()) {
+    let small = small_font(dpi);
+    if small.is_invalid() {
+        draw();
+        return;
+    }
+    let old = SelectObject(hdc, small.into());
+    draw();
+    SelectObject(hdc, old);
+    let _ = DeleteObject(small.into());
+}
+
+const DANGER: u32 = 0xB3261E;
+
+fn hover_color(base: u32) -> u32 {
+    let tint = if super::theme::is_dark() { 0x704334 } else { 0xF6D9CC };
+    mix_color(base, tint, 0.6)
+}
+
+unsafe fn draw_star(hdc: HDC, rc: RECT, dpi: u32, on: bool) {
+    let colors = pal();
+    let (bg, border, text) = if on {
+        (colors.accent, colors.accent, 0xFFFFFF)
+    } else {
+        (colors.field, colors.border_faint, colors.text_secondary)
+    };
+    let old_pen = SelectObject(hdc, GetStockObject(DC_PEN));
+    let old_brush = SelectObject(hdc, GetStockObject(DC_BRUSH));
+    SetDCPenColor(hdc, rgb(border));
+    SetDCBrushColor(hdc, rgb(bg));
+    let corner = scale(10, dpi);
+    let _ = RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, corner, corner);
+    SelectObject(hdc, old_brush);
+    SelectObject(hdc, old_pen);
+    draw_text(hdc, "☆", text, rc, DT_CENTER);
+}
+
+fn column_rows_top(dpi: u32) -> i32 {
+    scale(30, dpi)
+}
+
+fn column_row(index: usize, dpi: u32) -> RECT {
+    let top = column_rows_top(dpi) + scale(32, dpi) * index as i32;
+    RECT { left: 0, top, right: column_width(dpi) - 1, bottom: top + scale(32, dpi) }
+}
+
+fn column_remove(row: RECT, dpi: u32) -> RECT {
+    RECT {
+        left: row.right - scale(30, dpi),
+        top: row.top + scale(7, dpi),
+        right: row.right - scale(8, dpi),
+        bottom: row.bottom - scale(7, dpi),
+    }
+}
+
+/// 左の欄で押した行と, `×`の上か.
+pub fn column_hit(x: i32, y: i32, dpi: u32, count: usize, status_top: i32) -> Option<(usize, bool)> {
+    if x < 0 || x >= column_width(dpi) || y < column_rows_top(dpi) || y >= status_top {
+        return None;
+    }
+    let index = ((y - column_rows_top(dpi)) / scale(32, dpi).max(1)) as usize;
+    if index >= count {
+        return None;
+    }
+    let remove = column_remove(column_row(index, dpi), dpi);
+    Some((index, x >= remove.left && x < remove.right))
+}
+
+unsafe fn draw_column(hdc: HDC, column: &ColumnPaint, dpi: u32, status_top: i32) {
+    let s = |px| scale(px, dpi);
+    let colors = pal();
+    let width = column_width(dpi);
+    let bg = if super::theme::is_dark() { colors.bg_subtle } else { 0xF6F4EE };
+    fill(hdc, &RECT { left: 0, top: 0, right: width - 1, bottom: status_top }, bg);
+    fill(hdc, &RECT { left: width - 1, top: 0, right: width, bottom: status_top }, colors.border);
+    draw_small(hdc, dpi, || {
+        draw_text(hdc, "Favorites", colors.text_tertiary,
+            RECT { left: s(14), top: s(6), right: width - s(10), bottom: s(28) }, DT_LEFT | DT_END_ELLIPSIS);
+    });
+    let saved = SaveDC(hdc);
+    IntersectClipRect(hdc, 0, column_rows_top(dpi), width - 1, status_top);
+    if column.rows.is_empty() {
+        let mut text: Vec<u16> = super::favorites_ui::EMPTY_MESSAGE.encode_utf16().collect();
+        let mut rc = RECT { left: s(14), top: column_rows_top(dpi) + s(6), right: width - s(10), bottom: status_top };
+        SetTextColor(hdc, rgb(colors.text_tertiary));
+        DrawTextW(hdc, &mut text, &mut rc, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+    }
+    for (index, path) in column.rows.iter().enumerate() {
+        let row = column_row(index, dpi);
+        if row.top >= status_top {
+            break;
+        }
+        let hot = column.hot.filter(|(hot, _)| *hot == index).is_some();
+        if hot {
+            fill(hdc, &row, hover_color(bg));
+        } else if column.current == Some(index) {
+            fill(hdc, &row, colors.selected);
+        }
+        if column.current == Some(index) {
+            fill(hdc, &RECT { left: s(4), right: s(7), top: row.top + s(8), bottom: row.bottom - s(8) }, colors.accent);
+        }
+        let icon = s(16);
+        icons::draw_folder(hdc, s(14), row.top + (row.bottom - row.top - icon) / 2, icon);
+        let remove = column_remove(row, dpi);
+        let name_right = if hot { remove.left - s(4) } else { row.right - s(10) };
+        draw_text(hdc, &tana_core::favorites::display_name(path), colors.text,
+            RECT { left: s(38), right: name_right, ..row }, DT_LEFT | DT_END_ELLIPSIS);
+        if hot {
+            let old_pen = SelectObject(hdc, GetStockObject(DC_PEN));
+            let old_brush = SelectObject(hdc, GetStockObject(DC_BRUSH));
+            SetDCPenColor(hdc, rgb(DANGER));
+            SetDCBrushColor(hdc, rgb(DANGER));
+            let corner = s(6);
+            let _ = RoundRect(hdc, remove.left, remove.top, remove.right, remove.bottom, corner, corner);
+            SelectObject(hdc, old_brush);
+            SelectObject(hdc, old_pen);
+            draw_text(hdc, "×", 0xFFFFFF, remove, DT_CENTER);
+        }
+    }
+    let _ = RestoreDC(hdc, saved);
+}
+
+/// パスの欄の下のFavoritesの一覧の, 見出し(上の余白を含む)と行の高さ.
+pub fn dropdown_header_height(dpi: u32) -> i32 {
+    scale(28, dpi)
+}
+
+pub fn dropdown_row_height(dpi: u32) -> i32 {
+    scale(30, dpi).max(1)
+}
+
+/// 行を`visible`行出すときの高さ(枠を含む). Favoritesが空のときは案内の1行.
+pub fn dropdown_height(visible: usize, dpi: u32) -> i32 {
+    dropdown_header_height(dpi) + dropdown_row_height(dpi) * visible.max(1) as i32 + scale(6, dpi) + 2
+}
+
+/// 高さ`height`(枠を含む)に入る行の数. 少なくとも1行.
+pub fn dropdown_fit(height: i32, dpi: u32) -> usize {
+    ((height - dropdown_header_height(dpi) - scale(6, dpi) - 2) / dropdown_row_height(dpi)).max(1) as usize
+}
+
+/// 一覧の窓の中の`y`にある行(`rows`の中の位置).
+pub fn dropdown_hit(y: i32, dpi: u32, top: usize, visible: usize, count: usize) -> Option<usize> {
+    let offset = y - 1 - dropdown_header_height(dpi);
+    if offset < 0 {
+        return None;
+    }
+    let index = (offset / dropdown_row_height(dpi)) as usize;
+    (index < visible && top + index < count).then_some(top + index)
+}
+
+pub struct DropdownPaint<'a> {
+    pub rows: &'a [String],
+    pub top: usize,
+    pub visible: usize,
+    pub selected: Option<usize>,
+}
+
+pub unsafe fn dropdown(hdc: HDC, bounds: RECT, font: HFONT, dpi: u32, list: &DropdownPaint) {
+    let s = |px| scale(px, dpi);
+    let colors = pal();
+    fill(hdc, &bounds, colors.border);
+    let interior = RECT {
+        left: bounds.left + 1, right: bounds.right - 1,
+        top: bounds.top + 1, bottom: bounds.bottom - 1,
+    };
+    fill(hdc, &interior, colors.bg);
+    let old_font = SelectObject(hdc, font.into());
+    SetBkMode(hdc, TRANSPARENT);
+    let head = RECT { top: interior.top + s(6), bottom: interior.top + dropdown_header_height(dpi), ..interior };
+    draw_small(hdc, dpi, || {
+        draw_text(hdc, "Favorites", colors.text_tertiary,
+            RECT { left: head.left + s(14), right: head.right - s(14), ..head }, DT_LEFT);
+        draw_text(hdc, "Alt+↑/↓ to reorder", colors.text_tertiary,
+            RECT { left: head.left + s(90), right: head.right - s(14), ..head }, DT_RIGHT | DT_END_ELLIPSIS);
+    });
+    let rows_top = interior.top + dropdown_header_height(dpi);
+    let height = dropdown_row_height(dpi);
+    if list.rows.is_empty() {
+        let row = RECT { top: rows_top, bottom: rows_top + height, ..interior };
+        draw_text(hdc, super::favorites_ui::EMPTY_MESSAGE, colors.text_tertiary,
+            RECT { left: row.left + s(14), right: row.right - s(14), ..row }, DT_LEFT | DT_END_ELLIPSIS);
+    }
+    for (offset, path) in list.rows.iter().enumerate().skip(list.top).take(list.visible) {
+        let top = rows_top + height * (offset - list.top) as i32;
+        let row = RECT { top, bottom: top + height, ..interior };
+        if list.selected == Some(offset) {
+            fill(hdc, &row, colors.selected);
+            fill(hdc, &RECT { left: row.left + s(4), right: row.left + s(7), top: top + s(7), bottom: row.bottom - s(7) },
+                colors.accent);
+        }
+        let icon = s(16);
+        icons::draw_folder(hdc, row.left + s(14), top + (height - icon) / 2, icon);
+        let name = tana_core::favorites::display_name(path);
+        let name_left = row.left + s(38);
+        let name_limit = name_left + (row.right - name_left) * 3 / 5;
+        let name_right = (name_left + text_width(hdc, &name)).min(name_limit);
+        draw_text(hdc, &name, colors.text, RECT { left: name_left, right: name_right, ..row }, DT_LEFT | DT_END_ELLIPSIS);
+        draw_small(hdc, dpi, || {
+            draw_text(hdc, path, colors.text_tertiary,
+                RECT { left: name_right + s(8), right: row.right - s(14), ..row }, DT_LEFT | DT_PATH_ELLIPSIS);
+        });
+    }
+    SelectObject(hdc, old_font);
+}
+
+unsafe fn text_width(hdc: HDC, text: &str) -> i32 {
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    if wide.is_empty() {
+        return 0;
+    }
+    let mut size = windows::Win32::Foundation::SIZE::default();
+    let _ = GetTextExtentPoint32W(hdc, &wide, &mut size);
+    size.cx
+}
+
 unsafe fn draw_rows(hdc: HDC, layout: &Layout, dpi: u32, view: &FolderView) {
     let s = |px| scale(px, dpi);
     let colors = pal();
@@ -294,20 +573,21 @@ unsafe fn draw_rows(hdc: HDC, layout: &Layout, dpi: u32, view: &FolderView) {
         let bottom = top + layout.row_height;
         let column = |left, right| RECT { left, top, right, bottom };
         let highlight = view.highlight_amount(&entry.name);
+        let x = layout.left;
         if view.selection.contains(&entry.name) {
-            fill(hdc, &column(0, layout.list_right), colors.selected);
+            fill(hdc, &column(x, layout.list_right), colors.selected);
             fill(hdc, &RECT {
-                left: s(4), right: s(7), top: top + s(6), bottom: bottom - s(6),
+                left: x + s(4), right: x + s(7), top: top + s(6), bottom: bottom - s(6),
             }, colors.accent);
         } else if highlight > 0.0 {
             let new_row = if super::theme::is_dark() { 0x704334 } else { 0xF6D9CC };
-            fill(hdc, &column(0, layout.list_right), mix_color(colors.bg, new_row, highlight));
+            fill(hdc, &column(x, layout.list_right), mix_color(colors.bg, new_row, highlight));
         }
         let name_color = if entry.dimmed() { colors.text_tertiary } else { colors.text };
         let icon_size = s(20);
-        icons::draw(hdc, entry, s(14), top + (layout.row_height - icon_size) / 2, icon_size);
+        icons::draw(hdc, entry, x + s(14), top + (layout.row_height - icon_size) / 2, icon_size);
         draw_text(hdc, &entry.name.to_string_lossy(), name_color,
-            column(s(44), layout.name_right - s(8)), DT_LEFT | DT_END_ELLIPSIS);
+            column(x + s(44), layout.name_right - s(8)), DT_LEFT | DT_END_ELLIPSIS);
         if let Some(date) = entry.modified.and_then(read_folder::local_date) {
             draw_text(hdc, &date.format(year), colors.text_tertiary,
                 column(layout.name_right, layout.date_right), DT_RIGHT);

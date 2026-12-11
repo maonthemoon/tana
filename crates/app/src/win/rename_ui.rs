@@ -1,6 +1,6 @@
 //! 一覧の名前に重ねるWindows標準のEDIT.
 
-use super::{diag, fileops, folder_view::FolderView, paint, util, Window, WINDOWS};
+use super::{diag, fileops, folder_view::FolderView, ime_inline, paint, util, Window, WINDOWS};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -243,6 +243,10 @@ unsafe extern "system" fn rename_ime(
         WM_IME_ENDCOMPOSITION => composing.set(false),
         WM_NCDESTROY => { let _ = RemoveWindowSubclass(hwnd, Some(rename_ime), id); }
         _ => {}
+    }
+    // 変換中の文字は欄の中に描く(F106).
+    if let Some(result) = ime_inline::subclass_message(hwnd, msg, wp, lp) {
+        return result;
     }
     let result = DefSubclassProc(hwnd, msg, wp, lp);
     if mouse_focus_loss {

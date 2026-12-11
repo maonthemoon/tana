@@ -243,7 +243,7 @@ impl Window {
         let dpi = self.dpi.get();
         let mut client = RECT::default();
         let _ = GetClientRect(hwnd, &mut client);
-        let bounds = paint::path_rect(client.right, dpi);
+        let bounds = paint::path_rect(self.pane_left(), client.right, dpi);
         let height = paint::completion_row_height(dpi) * count as i32 + 2;
         let _ = SetWindowPos(self.completions.get(), Some(HWND_TOP), bounds.left, bounds.bottom,
             bounds.right - bounds.left, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
