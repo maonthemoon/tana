@@ -20,6 +20,7 @@
 - hikidashi(/home/maon/project/work/hikidashi. MIT. 同じ作者)の`crates/app/src/win/`のファイルは写して直してよい(F79). 写したら`tools/hikidashi-upstream.tsv`に1行足す(タブ区切り: 棚のパス, hikidashiのパス, `90eb73807021`, `6b6c58f31f0f`, メモ). 一部だけ写したときも元のファイルの単位で書く.
 - rustyfiles(/home/maon/project/scratch/rustyfiles. MIT)は, `rustyfiles調査.md`で「写す」としたファイルを写して直してよい. 読むだけで, ビルドも実行もしない. 写したら, 著作権表示と許諾文(rustyfilesの`LICENSE`)を`THIRD-PARTY-NOTICES.txt`に入れる. 写すときに直すこと(`rustyfiles調査.md`に書いたもの. 例: パイプに`PIPE_REJECT_REMOTE_CLIENTS`)は直す.
 - 会社の情報(社名, 社内のホスト名, 人の名前)を入れない.
+- 文書(`設計.md`, `決定事項.md`, `会話の記録.md`, `HANDOFF.md`, `AGENTS.md`, `rustyfiles調査.md`, `mock-src/`)は読むだけで, 書き換えない(セッションの側で直す).
 - ログは`%LOCALAPPDATA%\Tana\tana.log`(UTF-8. 1行に1件. 行の頭に`HH:MM:SS.mmm `). e2eが読むログの行は, 各作業の`内容`に書いた形を一字一句そのまま出す.
 - e2eのテストは, このリポジトリの`tests/e2e/e2e.ps1`にCodexが書く(`e2e-lib.ps1`は`windows-e2e`スキルの道具. /home/maon/.claude/skills/windows-e2e/SKILL.md の「書き方」に従う). `param([string]$Exe, [string]$Cases = "")`, ケースは`Invoke-Case "1 起動" { ... }`の形で, 名前の最初の語が番号. Actionsのマシンは1024x768前後で毎回まっさら. テスト用のフォルダーは`$env:TEMP\tana-e2e\`の下に作る. 起動と`Downloads`(F72)は, テストでは環境変数`TANA_HOME_DIR`で開くフォルダーを差し替えられるようにする(下のT1).
 - e2eで一覧の中身を確かめるため, 環境変数`TANA_E2E=1`のときだけ, 一覧の見え方が変わるたびに次の1行をログに出す(T4で作る. 一字一句): `view: <窓の番号> <フォルダーのパス> sort=<name|date>-<asc|desc> top=<画面の先頭の行の番号. 0から> sel=<選んでいる名前. 複数は | で区切る. なければ空> rows=<先頭から20件の名前を | で区切る>`. 窓の番号は開いた順に1から.
@@ -40,7 +41,7 @@
   - `TANA_HOME_DIR`をテスト用のフォルダー(`$env:TEMP\tana-e2e\home`)にして起動すると, 題がそのフォルダーの名前の窓が1つ出て, ログに`window: open 1 `とそのパスの行が出る. 窓の幅と高さは900x600前後(DPIが100%なので±20), 画面の中に収まっている. 画像を残す.
   - `Ctrl+W`で窓が閉じ, プロセスが終わる.
 - e2eのケース: 1
-- 状態: todo
+- 状態: done
 
 ## T2: 1つだけ動く仕組み, トレイ, 窓を増やす
 - 内容:
@@ -56,7 +57,7 @@
   - `Ctrl+N`で窓が1つ増える. `Ctrl+W`で全部の窓を閉じても, プロセスは残る.
   - もう一度`Tana.exe`を起動すると窓が出る.
 - e2eのケース: 1, 2
-- 状態: todo
+- 状態: done
 
 ## T3: 一覧のモデル(Windowsに依存しない部分)
 - 内容(`crates/core`だけ. 単体テストで確かめる):
@@ -72,7 +73,7 @@
 - 完了条件:
   - 上のすべてに単体テスト(並べ方の4通りとフォルダー先, 数字の比べ方, 日付と大きさの書き方の境目, 隠しファイル, 選択の操作, 戻る/進む/上と根, 絞り込み(`mitsu`が`見積_ALPHA社_v3.xlsx`に合う. 辞書はテスト用の小さなSKKの文字列を`migemo::Dict::parse`で作る), 知らせのまとめ方(150ms, 256件, 変わらない知らせ), 見えている位置(上に40件増えたとき, 選んでいないとき, 範囲の端)).
 - e2eのケース: なし
-- 状態: todo
+- 状態: done
 
 ## T4: 一覧を読む, 描く, キーで動く
 - 内容:
@@ -90,7 +91,7 @@
   - `a_folder`を選んで`Enter`で入り, `Backspace`で戻ると`sel=a_folder`. `Alt+←`で`a_folder`に戻り, `Alt+→`で元に戻る.
   - `memo.txt`で`Enter`を押すと, 既定のソフト(メモ帳)が開く(`notepad`のプロセスか窓が出る. ケースの終わりに止める).
 - e2eのケース: 1, 3, 4
-- 状態: todo
+- 状態: done
 
 ## T5: パスの欄と絞り込み
 - 内容:
@@ -105,7 +106,7 @@
   - `Ctrl+L`でテスト用のフォルダーの下の`a_folder`のパスを打って`Enter`で移る(`view:`のパス). `memo.txt`のパスを打って`Enter`で, メモ帳が開き, 一覧はそのフォルダーで`sel=memo.txt`.
   - テスト用のフォルダーに`見積_ALPHA社_v3.xlsx`(空のファイルでよい)も作っておき, 一覧で`mitsu`と打つと`filter:`の行が`"mitsu" 1/<全部>`で, `rows=見積_ALPHA社_v3.xlsx`(辞書はexeの隣にある). `Esc`で全部に戻る. `rep`で`report2.txt|report10.txt`.
 - e2eのケース: 3, 5
-- 状態: todo
+- 状態: done
 
 ## T6: 固まらない読み方とフォルダーの監視
 - 内容:
@@ -119,4 +120,4 @@
   - 一覧を開いたまま, ほかのプロセス(PowerShell)でファイルを1つ作ると, 2秒以内に`view:`の`rows=`に入る(ログに`watch: `の行). `report2.txt`を選んでおき, `aaa_000.txt`〜`aaa_039.txt`の40件を作ると, 全部が一覧に入り(`<件数> items`), `sel=report2.txt`のまま`top=`が増える(選んでいる行の高さを保つ). 300件を一度に作ると`watch: <番号> reread`.
   - パスの欄に`\\192.0.2.1\share`(つながらない例のアドレス)を打って`Enter`すると, 3秒以内に帯が`Can't reach 192.0.2.1`になり(ログに`net: unreachable 192.0.2.1`), その間も`Ctrl+L`で欄へ移れる(窓が固まらない).
 - e2eのケース: 3, 6, 7
-- 状態: todo
+- 状態: done
