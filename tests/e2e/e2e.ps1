@@ -6,6 +6,7 @@ Select-E2ECases $Cases
 
 $testHome = Join-Path $env:TEMP "tana-e2e\home"
 $log = Join-Path $env:LOCALAPPDATA "Tana\tana.log"
+$pocketHandoverLog = Join-Path $env:TEMP "tana-e2e\pocket-handover-$PID\appdata\Tana\tana.log"
 Set-E2ELog $log
 Set-E2ECaseCleanup -Processes @([IO.Path]::GetFileNameWithoutExtension($Exe), "notepad")
 $previousHome = $env:TANA_HOME_DIR
@@ -2040,4 +2041,4 @@ Invoke-Case "28 hikidashiからポケットへ受け取る" {
     )
 } $reset
 
-Complete-E2E -Logs @($log)
+Complete-E2E -Logs @($log, $pocketHandoverLog)

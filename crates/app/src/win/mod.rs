@@ -955,7 +955,7 @@ impl Window {
     }
 
     unsafe fn show_file_status(&self, hwnd: HWND, text: String) {
-        if self.e2e && !self.has_visible_folder() {
+        if self.e2e {
             diag::log(&format!("status: {} {text}", self.number));
         }
         {
@@ -965,6 +965,7 @@ impl Window {
         }
         SetTimer(Some(hwnd), FILE_STATUS_TIMER, FILE_STATUS_TIME.as_millis() as u32, None);
         self.refresh_list(hwnd);
+        let _ = InvalidateRect(Some(hwnd), None, false);
     }
 
     unsafe fn update_path(&self, hwnd: HWND) {

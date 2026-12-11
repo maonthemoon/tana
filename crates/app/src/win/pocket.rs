@@ -231,6 +231,7 @@ pub unsafe fn receive() {
                     if let Some(text) = messages::pocket_added(&result, total) {
                         status(root, text);
                     }
+                    diag::log("pocket: notice band");
                 } else if !names.is_empty() {
                     favorites::pocket_notice(result, total, names);
                 }
