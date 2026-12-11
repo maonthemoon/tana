@@ -1,0 +1,92 @@
+# exeを作り, windows-latestで動かして確かめる(windows-e2eスキル).
+# 作業ブランチ(wip/<内容>)をこのリポジトリにpushしてから, 手で動かす:
+#   gh workflow run e2e.yml -R maonthemoon/tana -f ref=wip/<内容> [-f cases=2,5,14]
+# ref のコードとe2eのテスト(tests/e2e/)の両方を使う. workflow自体は main のものが動く.
+name: e2e
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 確かめるブランチかタグ
+        default: main
+      cases:
+        description: 回すケース. 空なら外のサービスに頼るものを除いて全部, allなら全部, 2,5,14ならその番号だけ
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
+      # mingw-w64のパッケージはキャッシュに残し, 次からはネットから取らずに入れる(hikidashiと同じ. ミラーが遅いことがあるため)
+      - name: mingw-w64のキャッシュの名前
+        id: mingw-key
+        run: echo "key=mingw-debs-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/mingw-debs
+          key: ${{ steps.mingw-key.outputs.key }}
+          restore-keys: mingw-debs-
+      - name: Install mingw-w64
+        run: |
+          if ls ~/mingw-debs/*.deb > /dev/null 2>&1 && sudo dpkg -i ~/mingw-debs/*.deb; then
+            echo "mingw-w64をキャッシュから入れた"
+          else
+            rm -rf ~/mingw-debs && mkdir -p ~/mingw-debs/partial
+            sudo apt-get update
+            sudo apt-get install -y -f -o Dir::Cache::archives="$HOME/mingw-debs" -o APT::Keep-Downloaded-Packages=true gcc-mingw-w64-x86-64
+            sudo rm -rf ~/mingw-debs/partial ~/mingw-debs/lock && sudo chown -R "$USER" ~/mingw-debs
+            echo "MINGW_SAVE=1" >> "$GITHUB_ENV"
+          fi
+      - if: env.MINGW_SAVE == '1'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/mingw-debs
+          key: ${{ steps.mingw-key.outputs.key }}
+      - name: Build Tana.exe
+        run: cargo build --release --locked --target x86_64-pc-windows-gnu -p tana
+      - name: Collect
+        run: |
+          mkdir -p out
+          cp target/x86_64-pc-windows-gnu/release/tana.exe out/Tana.exe
+          if [ -f data/SKK-JISYO.L ]; then cp data/SKK-JISYO.L out/; fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: exe
+          path: out
+
+  e2e:
+    runs-on: windows-latest
+    needs: build
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: exe
+          path: out
+      - name: Run e2e
+        shell: pwsh
+        env:
+          E2E_SCREENS: ${{ runner.temp }}\e2e-screens
+          E2E_CASES: ${{ inputs.cases }}
+        run: |
+          ./tests/e2e/e2e.ps1 -Exe out/Tana.exe -Cases "$env:E2E_CASES"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e2e-screens
+          path: ${{ runner.temp }}\e2e-screens
+          retention-days: 7
