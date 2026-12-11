@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>棚(Tana)の右の窓, ポケット, Favorites, 設定, 簡易な中身の残り</title>
+<meta name="claude:search" content="A clickable mock of a file manager: the remaining open details of the right pane, the Pocket, Favorites, the settings window, the quick preview window and the notice shown when files arrive from another app.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Noto+Serif+JP:wght@700&display=swap">
+<link rel="stylesheet" href="mock-kit.css">
+<style>
+  /* 画面の中: 架空のデスクトップと棚の窓(色はHikidashiのtheme.rsのLIGHT) */
+  .mk-layer--over { z-index: 10; }
+  .desk { position: absolute; inset: 0; background: var(--sc-wall); }
+  .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 40px; background: #f3efe7; border-top: 1px solid #dcd8ce; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .bar i { width: 26px; height: 26px; border-radius: 6px; background: #cfcabf; display: block; }
+  .bar i.me { background: var(--app-accent); }
+  .clock { position: absolute; right: 14px; bottom: 12px; font-size: 12px; color: #5e5d59; }
+  .wins { position: absolute; left: 20px; top: 10px; width: 960px; height: 540px; }
+  .win { position: absolute; background: var(--app-bg); border: 1px solid var(--app-border); border-radius: 10px; overflow: hidden; color: var(--app-text);
+         box-shadow: 0 12px 32px rgba(20,20,19,.20); display: flex; flex-direction: column; }
+  .win__title { height: 30px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 12px; font-size: 12px; color: var(--app-text2); border-bottom: 1px solid var(--app-border-faint); }
+  .win__title .app { width: 14px; height: 14px; border-radius: 4px; background: var(--app-accent); }
+  .win__title .sp { flex: 1; }
+  .win__title .btns { letter-spacing: 12px; color: var(--app-text3); }
+  .win__body { flex: 1; display: flex; min-height: 0; background: var(--app-subtle); position: relative; }
+  .pane { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--app-bg); position: relative; }
+  .pane__head { height: 26px; flex: none; display: flex; align-items: flex-end; gap: 4px; padding: 4px 10px 0; font-size: 12px; color: var(--app-text3); }
+  .pane__head .sp { flex: 1; }
+  .pane__head .x { font-size: 14px; color: var(--app-text3); padding: 0 4px 3px; }
+  .pathline { display: flex; align-items: center; }
+  .pane__path { flex: 1; height: 32px; display: flex; align-items: center; gap: 6px; margin: 6px 10px 2px; padding: 0 10px; border: 1px solid var(--app-border-faint); border-radius: 7px; background: var(--app-surface); font-size: 13px; color: var(--app-text2); white-space: nowrap; overflow: hidden; }
+  .pane.is-active .pane__path { border-color: #b8b4aa; color: var(--app-text); }
+  .pane__path .sep { color: #a19f97; }
+  .favbtn { width: 30px; height: 30px; flex: none; margin: 6px 0 2px 10px; border-radius: 7px; border: 1px solid var(--app-border-faint); background: var(--app-surface); display: grid; place-items: center; font-size: 15px; color: var(--app-text2); }
+  .favbtn.on { background: var(--app-accent); border-color: var(--app-accent); color: #fff; }
+  .favbtn + .pane__path { margin-left: 6px; }
+  .cols { height: 24px; flex: none; display: flex; align-items: center; padding: 0 14px 0 44px; font-size: 12px; color: var(--app-text3); border-bottom: 1px solid var(--app-border-faint); }
+  .cols span:first-child { flex: 1; }
+  .cols .on { color: var(--app-text); font-weight: 700; }
+  .cols .d, .row .d { width: 86px; text-align: right; }
+  .cols .s, .row .s { width: 62px; text-align: right; }
+  .rows { flex: 1; overflow: hidden; padding: 2px 0; }
+  .row { height: 28px; display: flex; align-items: center; gap: 10px; padding: 0 14px; position: relative; font-size: 13px; }
+  .row .n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .d, .row .s { color: var(--app-text3); font-size: 12px; white-space: nowrap; }
+  .row.is-sel { background: var(--app-muted); }
+  .row.is-sel::before { content: ""; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--app-accent); }
+  .row.is-new { animation: newrow 1.6s ease-out; }
+  .row small { display: block; font-size: 11px; color: var(--app-text3); }
+  .pocketrows .row { height: 40px; }
+  .row .x { color: var(--app-text3); font-size: 13px; }
+  .row .x.hot { color: #fff; background: #b3261e; border-radius: 4px; padding: 0 5px; }
+  @keyframes newrow { 0% { background: #f6d9cc; } 100% { background: transparent; } }
+  .ic { width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; font-size: 9px; font-weight: 700; color: #fff; flex: none; }
+  .ic.fd { background: #e8c468; color: #6b5313; }
+  .ic.xl { background: #1d7044; } .ic.pp { background: #c4552f; } .ic.pdf { background: #b3261e; font-size: 7px; }
+  .ic.img { background: #6a9bcc; } .ic.doc { background: #2b5797; }
+  .lane { flex: none; width: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; background: var(--app-subtle); border-left: 1px solid var(--app-border); border-right: 1px solid var(--app-border); }
+  .abtn { width: 44px; height: 44px; border-radius: 12px; background: var(--app-bg); border: 1px solid var(--app-border); display: grid; place-items: center; font-size: 20px; color: var(--app-text2); }
+  .abtn.is-off { opacity: .35; }
+  .tab { padding: 3px 12px; border: 1px solid var(--app-border-faint); border-bottom: 0; border-radius: 7px 7px 0 0; background: var(--app-subtle); color: var(--app-text2); white-space: nowrap; }
+  .tab.on { background: var(--app-bg); color: var(--app-text); font-weight: 700; border-color: var(--app-border); }
+  .tab .cnt { font-size: 10px; color: #fff; background: var(--app-accent); border-radius: 8px; padding: 0 6px; margin-left: 4px; font-weight: 500; }
+  .clear { font-size: 11px; padding: 2px 10px; margin-bottom: 3px; border: 1px solid var(--app-border); border-radius: 6px; background: #fff; color: var(--app-text2); }
+  .empty { padding: 14px; font-size: 12px; color: var(--app-text3); }
+  .status { height: 28px; flex: none; background: var(--app-subtle); display: flex; align-items: center; padding: 0 14px; font-size: 12px; color: var(--app-text3); white-space: nowrap; overflow: hidden; gap: 10px; border-top: 1px solid var(--app-border-faint); }
+  .status b { color: var(--app-text2); font-weight: 500; }
+  .status.msg { color: #8a4b1e; }
+  .favcol { flex: none; width: 170px; background: #f6f4ee; border-right: 1px solid var(--app-border); padding: 8px 0; font-size: 13px; }
+  .favcol h4 { margin: 0; padding: 2px 14px 6px; font-size: 11px; color: var(--app-text3); font-weight: 500; }
+  .favcol .fr { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 14px; }
+  .favcol .fr.hot { background: var(--app-muted); }
+  .favcol .fr .x { margin-left: auto; color: var(--app-text3); }
+  .favcol .fr.hot .x { color: #fff; background: #b3261e; border-radius: 4px; padding: 0 5px; }
+  .dlg { position: absolute; z-index: 5; background: var(--app-bg); border: 1px solid var(--app-border); border-radius: 10px; box-shadow: 0 16px 40px rgba(20,20,19,.28); color: var(--app-text); font-size: 13px; overflow: hidden; }
+  .dlg__title { height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 12px; font-size: 12px; color: var(--app-text2); border-bottom: 1px solid var(--app-border-faint); }
+  .dlg__title .app { width: 12px; height: 12px; border-radius: 3px; background: var(--app-accent); }
+  .dlg__title .sp { flex: 1; }
+  .dlg__body { padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; }
+  .dlg__body p { margin: 0; line-height: 1.6; }
+  .dlg__body h5 { margin: 0; font-size: 16px; }
+  .dlg__btns { display: flex; gap: 8px; justify-content: flex-end; padding: 0 18px 14px; }
+  .btn { padding: 5px 14px; border-radius: 7px; border: 1px solid var(--app-border); background: #fff; font-size: 12px; color: var(--app-text); white-space: nowrap; }
+  .btn.pri { background: var(--app-accent); border-color: var(--app-accent); color: #fff; }
+  .btn.danger { background: #b3261e; border-color: #b3261e; color: #fff; }
+  /* 設定の画面(window.htmlと同じ形) */
+  .set { position: absolute; left: 140px; top: 30px; width: 680px; height: 450px; background: var(--app-bg); border: 1px solid var(--app-border); border-radius: 10px; box-shadow: 0 16px 40px rgba(20,20,19,.26); display: flex; flex-direction: column; overflow: hidden; color: var(--app-text); z-index: 5; }
+  .set__main { flex: 1; display: flex; min-height: 0; }
+  .set__nav { width: 150px; flex: none; background: var(--app-subtle); padding: 10px 0; }
+  .set__nav div { height: 32px; display: flex; align-items: center; padding: 0 16px; font-size: 13px; color: var(--app-text2); position: relative; }
+  .set__nav div.on { background: var(--app-muted); color: var(--app-text); font-weight: 700; }
+  .set__nav div.on::before { content: ""; position: absolute; left: 4px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--app-accent); }
+  .set__body { flex: 1; padding: 18px 24px; overflow: hidden; font-size: 13px; position: relative; }
+  .set__body h3 { margin: 0 0 12px; font-size: 18px; }
+  .set__body .f { display: flex; align-items: center; gap: 12px; min-height: 44px; border-bottom: 1px solid var(--app-border-faint); }
+  .set__body .f > span:first-child { flex: 1; }
+  .set__body .f small { display: block; font-size: 11px; color: var(--app-text3); }
+  .sel { border: 1px solid var(--app-border); border-radius: 6px; padding: 3px 10px; background: #fff; font-size: 12px; white-space: nowrap; }
+  .sw { width: 34px; height: 18px; border-radius: 9px; background: #c9c5bb; position: relative; flex: none; }
+  .sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; }
+  .tb { flex: none; width: 250px; height: 28px; border: 1px solid var(--app-border); border-radius: 6px; background: #fff; display: flex; align-items: center; padding: 0 8px; font-size: 12px; color: var(--app-text3); white-space: nowrap; overflow: hidden; }
+  .slot { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border: 1px solid var(--app-border-faint); border-radius: 7px; margin-bottom: 6px; background: #fff; font-size: 13px; }
+  .slot .x { margin-left: auto; color: var(--app-text3); }
+  .addbtn { display: inline-block; margin-top: 4px; padding: 4px 12px; border-radius: 7px; border: 1px solid var(--app-border); background: #fff; font-size: 12px; }
+  .addbtn.is-press { background: var(--app-accent); border-color: var(--app-accent); color: #fff; }
+  .wi { width: 14px; height: 14px; border-radius: 3px; flex: none; }
+  .chk2 { display: flex; align-items: center; gap: 10px; height: 28px; font-size: 13px; }
+  .chk2 i { width: 15px; height: 15px; border-radius: 3px; border: 1px solid #8d8b84; flex: none; display: grid; place-items: center; font-size: 10px; font-style: normal; color: #fff; }
+  .chk2 i.on { background: var(--app-accent); border-color: var(--app-accent); }
+  .chk2 small { color: var(--app-text3); font-size: 11px; }
+  .chk2.dim { color: var(--app-text3); }
+  .set__foot { height: 52px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 18px; border-top: 1px solid var(--app-border-faint); background: var(--app-subtle); font-size: 12px; }
+  .set__foot .sp { flex: 1; }
+  .note { font-size: 11px; color: var(--app-text3); margin: 8px 0 0; line-height: 1.6; }
+  /* 簡易な中身 */
+  .pv { position: absolute; z-index: 6; background: var(--app-bg); border: 1px solid var(--app-border); border-radius: 10px; box-shadow: 0 18px 44px rgba(20,20,19,.30); display: flex; flex-direction: column; overflow: hidden; color: var(--app-text); }
+  .pv.inpane { border-radius: 0; box-shadow: none; border: 0; border-left: 1px solid var(--app-border); }
+  .pv__head { height: 34px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; font-size: 13px; border-bottom: 1px solid var(--app-border-faint); }
+  .pv__head .sp { flex: 1; }
+  .pv__head .x { color: var(--app-text3); }
+  .pv__body { flex: 1; min-height: 0; background: #ecebe6; display: grid; place-items: center; overflow: hidden; position: relative; }
+  .pv__foot { height: 30px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 12px; font-size: 11px; color: var(--app-text3); border-top: 1px solid var(--app-border-faint); background: var(--app-subtle); white-space: nowrap; overflow: hidden; }
+  .pv__foot b { color: var(--app-text2); font-weight: 500; }
+  .sheet { background: #fff; border: 1px solid #d5d2ca; font-size: 11px; border-collapse: collapse; }
+  .sheet td, .sheet th { border: 1px solid #e2dfd7; padding: 3px 8px; white-space: nowrap; text-align: left; }
+  .sheet th { background: #f3f1ec; color: #77756f; font-weight: 500; text-align: center; }
+  .sheet td.num { text-align: right; }
+  .stabs { position: absolute; left: 0; right: 0; bottom: 0; height: 26px; display: flex; gap: 2px; padding: 0 10px; background: #e4e2dc; border-top: 1px solid #d5d2ca; font-size: 11px; align-items: stretch; }
+  .stabs span { padding: 5px 12px 0; color: var(--app-text2); }
+  .stabs span.on { background: #fff; color: var(--app-text); font-weight: 700; border-bottom: 2px solid #1d7044; }
+  .page { background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.15); padding: 18px 22px; font-size: 9px; color: #555; display: flex; flex-direction: column; gap: 6px; }
+  .page b { font-size: 12px; color: #222; }
+  .page i { display: block; height: 5px; background: #e4e2dc; border-radius: 2px; }
+  .page .fig { height: 70px; background: linear-gradient(135deg, #dbe7f1, #b9d0e3); border-radius: 3px; }
+  .pgno { position: absolute; right: 12px; bottom: 8px; font-size: 11px; color: var(--app-text2); background: rgba(255,255,255,.85); padding: 1px 8px; border-radius: 10px; }
+  .toastapp { position: absolute; right: 0; top: 448px; width: 330px; padding: 10px 14px; border-radius: 10px; background: #fff; border: 1px solid #cfcabf; box-shadow: 0 8px 24px rgba(20,20,19,.18); font-size: 12px; color: #3d3d3a; display: flex; gap: 10px; }
+  .toastapp .app { width: 16px; height: 16px; border-radius: 4px; background: var(--app-accent); flex: none; margin-top: 2px; }
+  .toastapp b { display: block; font-size: 13px; margin-bottom: 2px; }
+  .hk { position: absolute; left: 140px; top: 60px; width: 600px; background: #fbfaf7; border: 1px solid #cfcabf; border-radius: 12px; box-shadow: 0 12px 30px rgba(0,0,0,.16); font-size: 13px; overflow: hidden; }
+  .hk .q { height: 40px; display: flex; align-items: center; padding: 0 14px; border-bottom: 1px solid #e3e0d8; color: #333; }
+  .hk .r { height: 32px; display: flex; align-items: center; gap: 10px; padding: 0 14px; }
+  .hk .r.on { background: #efece5; }
+  .hk .r small { margin-left: auto; color: #8d8b84; font-size: 11px; }
+  .mk-keycap { left: auto; bottom: auto; right: 24px; top: 18px; transform: none; }
+  /* ページ */
+  .mk-decided { margin: 24px 0 8px; }
+  .mk-decided h2 { font-size: 17px; margin: 0 0 6px; }
+  .mk-decided ul { margin: 0; padding-left: 1.3em; color: var(--pg-text2); font-size: 14px; }
+</style>
+</head>
+<body>
+<main class="mk-page">
+  <header class="mk-head">
+    <h1>棚(Tana)の残りの細部: 右の窓, ポケット, Favorites, 設定, 簡易な中身</h1>
+    <p>3つ目の計画(実装)に入る前に, これまでのモックで描いていなかった所を決めます. 軸の欄でA/B/Cを押して比べ, 選んだら「回答をコピー」で貼ってください. 下の「案として置くこと」も, 直したい所があればひとことに書いてください. ファイル名と人は架空です.</p>
+  </header>
+  <div id="mock"></div>
+  <section class="mk-decided">
+    <h2>案として置くこと(直しがなければこのまま決めます)</h2>
+    <ul>
+      <li>右の窓の閉じるボタンは, タブの並びの右端の<kbd>×</kbd>(ポケットのときは<code>Clear</code>の右). 右の窓のパスの欄は左と同じ(打つ, 貼る, <kbd>Tab</kbd>で補完, <kbd>Ctrl</kbd>+<kbd>L</kbd>でFavorites).</li>
+      <li>ポケットにすでにあるものを<kbd>Ctrl</kbd>+<kbd>P</kbd>しても増やさず, 帯に <code>Already in Pocket</code>(一部だけなら <code>Added 2 items to Pocket · 1 already there</code>). <code>Clear</code>は確かめずに空にする(ファイルは消えない. F60).</li>
+      <li>Favoritesから外すときの確かめは, wakudoriの×と同じ小さな画面(題 <code>Remove 報告_12月 from Favorites?</code>, 本文 <code>The folder itself is not deleted.</code>, ボタン <code>Remove</code> / <code>Cancel</code>). 同じフォルダーをもう一度<kbd>Ctrl</kbd>+<kbd>D</kbd>したら <code>Already in Favorites</code>. Favoritesは設定ファイルに書き, 次に起動しても残る.</li>
+      <li>設定の画面: <code>General</code>は Theme, Language(<code>Same as Windows</code> / <code>English</code> / <code>日本語</code>), Start with Windows(初めはオフ). <code>Favorites</code>はFavoritesと同じ一覧(並べ替え, ×)と<code>Add…</code>(フォルダーを選ぶ). <code>Box</code>は Box folder と Box Drive data folder の2つの欄と<code>Browse…</code>(空なら自動. 自動で見つけた場所を薄く出す).</li>
+      <li>簡易な中身: <kbd>Enter</kbd>で既定のソフトで開き, 中身の窓は閉じる. 読んでいる間は <code>Loading…</code>. 対応していない種類は <code>No preview for this file type</code> と<kbd>Enter</kbd>で開けること. PowerPointは, ファイルの中にある1枚目の縮小画像だけ(2枚目からは中に画像がなく, Officeなしでは描けないため).</li>
+      <li>hikidashiからポケットへ入れるのは, hikidashiの「スクリプト」(PowerShell)に<code>Tana.exe --pocket</code>を呼ぶものを置く形(hikidashi v1の操作を足す仕組みはまだ<code>run</code>を持たないため). 棚の窓があるときは知らせを出さず, ポケットのタブの件数が増え, 最後に使った窓の帯に <code>Added 3 items to Pocket</code>.</li>
+    </ul>
+  </section>
+</main>
+
+<script src="mock-kit.js"></script>
+<script>
+(() => {
+  const { parts, esc } = Mock;
+  const ICON = { fd: "", xl: "X", pp: "P", pdf: "PDF", img: "▲", doc: "W" };
+  const R = (n, t, d, s) => ({ n, t, d, s });
+  const DL = [R("参考", "fd", "12/02 09:00", ""), R("作業_1211", "fd", "12/11 10:05", ""), R("見積_ALPHA社_v3.xlsx", "xl", "12/06 17:12", "86 KB"),
+    R("測定結果_EVT_ch3.pdf", "pdf", "12/11 09:40", "2.4 MB"), R("報告資料_12月.pptx", "pp", "12/10 18:05", "38.1 MB"), R("グラフ_ch3.png", "img", "12/11 11:30", "412 KB"), R("議事録_定例.docx", "doc", "12/09 10:00", "64 KB")];
+  const TEIREI = [R("旧議事録", "fd", "10/01 09:00", ""), R("定例_資料_1204.pptx", "pp", "12/04 10:00", "9.0 MB"), R("議事録_1204.docx", "doc", "12/04 12:00", "61 KB"), R("宿題一覧.xlsx", "xl", "12/04 13:30", "33 KB")];
+  const FAVS = ["Downloads", "定例", "報告_12月", "Box 共有"];
+  const PLACE = { dl: ["Downloads"], teirei: ["Box", "共有", "定例"] };
+
+  const groups = [
+    { key: "right", title: "1. 右の窓をTabで出したとき, 右に開くフォルダー", scenes: [1], options: [
+      { value: "a", label: "A 左と同じフォルダー", note: "すぐ使える. 別の場所へは右のパスの欄かFavoritesで移る. 同じフォルダーどうしでは→←は使えない(灰色)" },
+      { value: "b", label: "B その窓で前に右で開いていた所", note: "同じ2か所を行き来する作業が速い. 初めて出すときは左と同じ" },
+      { value: "c", label: "C 右にFavoritesを出して選ぶ", note: "行き先を毎回選ぶ. 1手増えるが, 右は別の場所である方が多いなら合う" },
+    ] },
+    { key: "add", title: "2. 設定の Right-click の Add… で, Windowsの項目を選ぶ形", scenes: [6], options: [
+      { value: "a", label: "A 見本のファイルの項目から選ぶ", note: "見本にするファイルを選ぶと, その右クリックのWindowsの項目が並び, チェックで選ぶ. 名前を覚えていなくてよい. 種類によって出る項目が違うので, 見本を変えて足す" },
+      { value: "b", label: "B 名前を打つ", note: "右クリックに出ている名前の頭を打つ. 作りが小さいが, 名前を正しく知っている必要がある" },
+    ] },
+    { key: "pv", title: "3. 簡易な中身(Space)を出す場所", scenes: [8], options: [
+      { value: "a", label: "A 棚の窓の上に重ねる", note: "窓より一回り小さい. 一覧は隠れるが, ↑↓で次のファイルへ移れる" },
+      { value: "b", label: "B 棚の窓の右半分", note: "左の一覧が見えたまま, ↑↓で選びが動くのが見える. 窓が小さいと中身も小さい. 右の窓が出ていれば, その場所に出す" },
+      { value: "c", label: "C 別の大きな窓", note: "画面の中央に大きく出す(棚の窓より大きくてよい). PowerToysのプレビューに近い" },
+    ] },
+    { key: "range", title: "4. ExcelとPDFで見られる範囲", scenes: [8, 10], options: [
+      { value: "a", label: "A 1枚目だけ", note: "Excelは最初のシート, PDFは1ページ目. 速い. 先を見たければEnterで開く" },
+      { value: "b", label: "B ←→ で送る", note: "Excelはシート, PDFはページを ←→ で切り替える. 下にシート名, ページ番号を出す" },
+    ] },
+    { key: "lang", title: "5. hikidashiからポケットへ入れたときの右下の知らせ(棚の窓がないとき. F20)", scenes: [11], options: [
+      { value: "a", label: "A 英語", note: "棚の窓と同じ英語(F39)" },
+      { value: "b", label: "B 設定の言語", note: "設定の画面とトレイと同じ. 日本語にしていれば日本語(F20のモックの文言)" },
+    ] },
+  ];
+
+  const initial = () => ({ right: null, tab: "folder", pocket: [], sel: ["見積_ALPHA社_v3.xlsx"], status: "", key: "", fav: false, favHot: "", dlg: "", set: "", addPress: false, pv: "", page: 1, hk: false, toast: false, nowin: false });
+  const steps = [
+    { caption: "<strong>Downloadsを開いている.</strong> 右の窓はまだない.", apply(S) {} },
+    { caption: "<strong>Tabで右の窓を出す.</strong> 右に何が開くかが軸1.", apply(S) { Object.assign(S, { right: "open", key: "Tab" }); } },
+    { caption: "<strong>Ctrl+Tabでポケットのタブにし, 左で見積を選んで Ctrl+P.</strong> ポケットに入る.", apply(S) { Object.assign(S, { tab: "pocket", pocket: ["見積_ALPHA社_v3.xlsx"], key: "Ctrl+Tab  Ctrl+P", status: "Added 見積_ALPHA社_v3.xlsx to Pocket (1)" }); } },
+    { caption: "<strong>同じものをもう一度 Ctrl+P.</strong> 増やさずに帯で知らせる(案として置く).", apply(S) { Object.assign(S, { key: "Ctrl+P", status: "Already in Pocket" }); } },
+    { caption: "<strong>右の窓を閉じ, ☆でFavoritesを出して, 報告_12月の×を押す.</strong> 確かめの画面が出る(案として置く).", apply(S) { Object.assign(S, { right: null, key: "Esc  ☆", status: "", fav: true, favHot: "報告_12月", dlg: "favdel" }); } },
+    { caption: "<strong>トレイの右クリックで Settings を開く.</strong> General(案として置く).", apply(S) { Object.assign(S, { fav: false, favHot: "", dlg: "", key: "", set: "general" }); } },
+    { caption: "<strong>Right-clickで Add… を押す.</strong> Windowsの項目の選び方が軸2.", apply(S) { Object.assign(S, { set: "rclick", addPress: true }); } },
+    { caption: "<strong>Box の区分.</strong> 空なら自動で, 見つけた場所を薄く出す(案として置く).", apply(S) { Object.assign(S, { set: "box", addPress: false }); } },
+    { caption: "<strong>設定を閉じ, 見積_ALPHA社_v3.xlsx で Space.</strong> 出す場所が軸3, 見られる範囲が軸4.", apply(S) { Object.assign(S, { set: "", key: "Space", pv: "xl", sel: ["見積_ALPHA社_v3.xlsx"] }); } },
+    { caption: "<strong>↓で次のファイル(PDF)へ.</strong> 中身の窓は開いたまま切り替わる.", apply(S) { Object.assign(S, { key: "↓", pv: "pdf", sel: ["測定結果_EVT_ch3.pdf"], page: 1 }); } },
+    { caption: "<strong>→ を押す.</strong> Aでは何も変わらず, Bでは2ページ目へ.", apply(S) { Object.assign(S, { key: "→", page: 2 }); } },
+    { caption: "<strong>棚の窓をすべて閉じたあと, hikidashiで探したファイル3つを「Add to Tana Pocket」で入れる.</strong> 窓は開かず, 右下に数秒の知らせ. 言葉が軸5.", apply(S) { Object.assign(S, { pv: "", key: "Enter", nowin: true, hk: true, toast: true }); } },
+  ];
+
+  const crumbs = (a) => a.map(esc).join(` <span class="sep">›</span> `);
+  const rowHtml = (f, sel) => `<div class="row${sel.includes(f.n) ? " is-sel" : ""}"><span class="ic ${f.t}">${ICON[f.t]}</span><span class="n">${esc(f.n)}</span><span class="d">${f.d}</span><span class="s">${f.s}</span></div>`;
+  const listPane = (place, rows, sel, active, extraHead, star) => `<div class="pane${active ? " is-active" : ""}">${extraHead || ""}<div class="pathline">${star !== undefined ? `<span class="favbtn${star ? " on" : ""}">☆</span>` : ""}<div class="pane__path">${crumbs(PLACE[place])}</div></div>` +
+    `<div class="cols"><span class="on">Name ▲</span><span class="d">Modified</span><span class="s">Size</span></div><div class="rows">${rows.map((f) => rowHtml(f, sel)).join("")}</div></div>`;
+
+  function rightPane(S, c) {
+    const pocketCnt = S.pocket.length ? `<span class="cnt">${S.pocket.length}</span>` : "";
+    const name = S.tab === "pocket" ? "" : c.right === "b" ? "定例" : c.right === "c" ? "Favorites" : "Downloads";
+    const leftTab = c.right === "c" && S.tab !== "pocket" ? "Choose a folder" : (c.right === "b" ? "定例" : "Downloads");
+    const head = `<div class="pane__head"><span class="tab${S.tab === "folder" ? " on" : ""}">${esc(leftTab)}</span><span class="tab${S.tab === "pocket" ? " on" : ""}">Pocket${pocketCnt}</span><span class="sp"></span>${S.tab === "pocket" ? `<span class="clear">Clear</span>` : ""}<span class="x">×</span></div>`;
+    if (S.tab === "pocket") {
+      const rows = S.pocket.map((n) => { const f = DL.find((x) => x.n === n); return `<div class="row"><span class="ic ${f.t}">${ICON[f.t]}</span><span class="n">${esc(f.n)}<small>from Downloads</small></span></div>`; }).join("");
+      return `<div class="pane">${head}<div class="pathline"><div class="pane__path">Pocket</div></div><div class="cols"><span>Name</span></div><div class="rows pocketrows">${rows}</div></div>`;
+    }
+    if (c.right === "c") {
+      const rows = FAVS.map((n, i) => `<div class="row${i === 1 ? " is-sel" : ""}" style="height:32px"><span class="ic fd"></span><span class="n">${esc(n)}</span></div>`).join("");
+      return `<div class="pane is-active">${head}<div class="pathline"><div class="pane__path" style="color:var(--app-text3)">Type a path or pick a favorite</div></div><div class="cols"><span>Favorites</span></div><div class="rows">${rows}</div></div>`;
+    }
+    const place = c.right === "b" ? "teirei" : "dl";
+    return listPane(place, place === "dl" ? DL : TEIREI, [], true, head);
+  }
+
+  function previewHtml(S, c) {
+    const xl = S.pv === "xl";
+    const name = xl ? "見積_ALPHA社_v3.xlsx" : "測定結果_EVT_ch3.pdf";
+    const sheetNames = ["見積", "内訳", "条件"];
+    const tbl = `<table class="sheet"><tr><th></th><th>A</th><th>B</th><th>C</th><th>D</th></tr>` +
+      [["品名", "数量", "単価", "金額"], ["筐体 試作", "2", "48,000", "96,000"], ["基板 改版", "5", "12,500", "62,500"], ["評価費", "1", "80,000", "80,000"], ["治具", "3", "6,000", "18,000"], ["", "", "合計", "256,500"]]
+        .map((r, i) => `<tr><th>${i + 1}</th>${r.map((v, j) => `<td class="${j > 0 ? "num" : ""}">${esc(v)}</td>`).join("")}</tr>`).join("") + `</table>`;
+    const page = (n) => `<div class="page" style="width:230px;height:300px"><b>${n === 1 ? "EVT ch3 測定結果" : "2. 測定条件と波形"}</b><i></i><i style="width:80%"></i>${n === 1 ? `<div class="fig"></div>` : `<i></i><i style="width:60%"></i><div class="fig" style="height:110px"></div>`}<i></i><i style="width:70%"></i><i style="width:90%"></i></div>`;
+    const pg = c.range === "b" && S.page === 2 ? 2 : 1;
+    let body = xl ? tbl : page(pg);
+    if (xl && c.range === "b") body += `<div class="stabs">${sheetNames.map((n, i) => `<span class="${i === 0 ? "on" : ""}">${esc(n)}</span>`).join("")}</div>`;
+    if (!xl && c.range === "b") body += `<div class="pgno">Page ${pg} of 12</div>`;
+    const nav = c.range === "b" ? (xl ? " · <b>← →</b> sheet" : " · <b>← →</b> page") : "";
+    const foot = `<b>↑ ↓</b> previous / next${nav} · <b>Enter</b> opens · <b>Space</b> or <b>Esc</b> closes`;
+    return `<div class="pv__head"><span class="ic ${xl ? "xl" : "pdf"}">${xl ? "X" : "PDF"}</span>${esc(name)}<span class="sp"></span><span class="x">✕</span></div><div class="pv__body">${body}</div><div class="pv__foot">${foot}</div>`;
+  }
+
+  function setHtml(S, c) {
+    const on = { general: "General", rclick: "Right-click", box: "Box" }[S.set];
+    const nav = ["General", "Favorites", "Right-click", "Box"].map((n) => `<div class="${n === on ? "on" : ""}">${n}</div>`).join("");
+    let body = "", over = "";
+    if (S.set === "general") body = `<h3>General</h3>
+      <div class="f"><span>Theme</span><span class="sel">Same as Windows ▾</span></div>
+      <div class="f"><span>Language<small>Settings window and tray menu</small></span><span class="sel">Same as Windows ▾</span></div>
+      <div class="f"><span>Start with Windows</span><span class="sw"></span></div>
+      <p class="note">Language の選択肢: Same as Windows / English / 日本語. Start with Windows は初めオフ.</p>`;
+    else if (S.set === "rclick") {
+      body = `<h3>Right-click</h3><p style="margin:0 0 8px;color:var(--app-text3);font-size:12px">Windows items to show under Tana's own items.</p>
+        <div class="slot"><span class="wi" style="background:#6b4a9e"></span>Sensitivity<span class="x">×</span></div>
+        <div class="slot"><span class="wi" style="background:#3f8a52"></span>PicoConvert: to PDF<span class="x"></span></div>
+        <span class="addbtn${S.addPress ? " is-press" : ""}">Add…</span>`;
+      if (S.addPress && c.add === "a") over = `<div class="dlg" style="left:20px;top:40px;width:420px"><div class="dlg__title"><span class="app"></span>Add Windows items<span class="sp"></span>×</div><div class="dlg__body">
+          <p style="font-size:12px;color:var(--app-text2)">Pick a sample file. Its right-click items are listed below.</p>
+          <div style="display:flex;gap:8px;align-items:center"><span class="tb" style="width:270px;color:var(--app-text)">Downloads\\見積_ALPHA社_v3.xlsx</span><span class="btn">Browse…</span></div>
+          ${[["Sensitivity", "#6b4a9e", true, true], ["PicoConvert: to PDF", "#3f8a52", true, true], ["Open with Code", "#2b6cb0", false, false], ["Scan with Microsoft Defender", "#555", false, false], ["Share", "#888", false, false], ["7-Zip", "#999", false, false]].map(([n, col, on, dim]) => `<div class="chk2${dim ? " dim" : ""}"><i class="${on ? "on" : ""}">${on ? "✓" : ""}</i><span class="wi" style="background:${col}"></span>${esc(n)}${dim ? " <small>added</small>" : ""}</div>`).join("")}
+        </div><div class="dlg__btns"><span class="btn">Cancel</span><span class="btn pri">Add</span></div></div>`;
+      if (S.addPress && c.add === "b") over = `<div class="dlg" style="left:30px;top:90px;width:400px"><div class="dlg__title"><span class="app"></span>Add a Windows item<span class="sp"></span>×</div><div class="dlg__body">
+          <p style="font-size:12px;color:var(--app-text2)">Type the start of the item's name as it appears in the right-click menu.</p>
+          <span class="tb" style="width:100%;color:var(--app-text)">Open with Co<span style="display:inline-block;width:1.5px;height:14px;background:#333;margin-left:1px"></span></span>
+          <p style="font-size:11px;color:var(--app-text3)">Matches items that start with this text (case is ignored).</p>
+        </div><div class="dlg__btns"><span class="btn">Cancel</span><span class="btn pri">Add</span></div></div>`;
+    } else body = `<h3>Box</h3>
+      <div class="f"><span>Box folder<small>Empty = found automatically</small></span><span class="tb">C:\\Users\\you\\Box</span><span class="btn">Browse…</span></div>
+      <div class="f"><span>Box Drive data folder<small>Empty = found automatically</small></span><span class="tb">%LOCALAPPDATA%\\Box\\Box\\data</span><span class="btn">Browse…</span></div>
+      <p class="note">薄い字は自動で見つけた場所(欄は空). 打つと, その場所を使う.</p>`;
+    return `<div class="set"><div class="win__title"><span class="app"></span>Tana settings<span class="sp"></span><span class="btns">×</span></div><div class="set__main"><div class="set__nav">${nav}</div><div class="set__body">${body}${over}</div></div>` +
+      `<div class="set__foot"><span class="btn">Open config file</span><span class="sp"></span><span class="btn">Close</span></div></div>`;
+  }
+
+  function render(S, c, ctx) {
+    let html = "";
+    if (!S.nowin) {
+      const two = !!S.right;
+      const favCol = S.fav ? `<div class="favcol"><h4>Favorites</h4>${FAVS.map((n) => `<div class="fr${n === S.favHot ? " hot" : ""}${n === "Downloads" ? "" : ""}"><span class="ic fd" style="width:16px;height:16px"></span>${esc(n)}${n === S.favHot ? `<span class="x">×</span>` : ""}</div>`).join("")}</div>` : "";
+      const left = listPane("dl", DL, S.sel, S.tab !== "pocket" || true, "", S.fav);
+      const pvB = S.pv && c.pv === "b";
+      let body = favCol + left;
+      if (two) {
+        const same = c.right === "a" && S.tab === "folder";
+        body += `<div class="lane"><span class="abtn${same ? " is-off" : ""}">→</span><span class="abtn${same || S.tab === "pocket" && !S.pocket.length ? " is-off" : ""}">←</span></div>` + rightPane(S, c);
+      } else if (pvB) {
+        body += `<div class="pv inpane" style="position:relative;flex:1;z-index:0">${previewHtml(S, c)}</div>`;
+      }
+      let dlg = "";
+      if (S.dlg === "favdel") dlg = `<div class="dlg" style="left:260px;top:120px;width:380px"><div class="dlg__title"><span class="app"></span>Tana</div><div class="dlg__body"><h5>Remove 報告_12月 from Favorites?</h5><p style="color:var(--app-text2)">The folder itself is not deleted.</p></div><div class="dlg__btns"><span class="btn">Cancel</span><span class="btn danger">Remove</span></div></div>`;
+      const status = S.status ? `<div class="status msg">${esc(S.status)}</div>` : `<div class="status"><b>${DL.length} items</b> · 1 selected${two ? " · <b>Ctrl+→ / ←</b> copy · Shift move · <b>Ctrl+P</b> to Pocket · <b>Ctrl+Tab</b> tabs · <b>Esc</b> close" : ""}</div>`;
+      const w = 960, h = 470;
+      html += `<div class="win" style="left:0;top:0;width:${w}px;height:${h}px"><div class="win__title"><span class="app"></span>Downloads<span class="sp"></span><span class="btns">— □ ×</span></div><div class="win__body">${body}${dlg}</div>${status}</div>`;
+      if (S.pv && c.pv === "a") html += `<div class="pv" style="left:70px;top:46px;width:820px;height:400px">${previewHtml(S, c)}</div>`;
+      if (S.pv && c.pv === "c") html += `<div class="pv" style="left:-10px;top:-6px;width:980px;height:540px">${previewHtml(S, c)}</div>`;
+    }
+    if (S.set) html += setHtml(S, c);
+    if (S.hk) html += `<div class="hk"><div class="q">ch3</div><div class="r on"><span class="ic pdf">PDF</span>測定結果_EVT_ch3.pdf<small>Add to Tana Pocket ⏎</small></div><div class="r"><span class="ic img">▲</span>グラフ_ch3.png</div><div class="r"><span class="ic xl">X</span>試験データ_ch3.xlsx</div></div>`;
+    if (S.toast) html += c.lang === "b"
+      ? `<div class="toastapp"><span class="app"></span><div><b>棚のポケットに入れました(3件)</b>測定結果_EVT_ch3.pdf ほか2件</div></div>`
+      : `<div class="toastapp"><span class="app"></span><div><b>Added 3 items to Tana's Pocket</b>測定結果_EVT_ch3.pdf and 2 more</div></div>`;
+    ctx.layer("desk").innerHTML = `<div class="desk"></div><div class="bar"><i></i><i></i><i class="me"></i><i></i></div><div class="clock">13:05</div>`;
+    ctx.layer("app").innerHTML = `<div class="wins">${html}</div>`;
+    ctx.layer("over").innerHTML = parts.keycap(S.key);
+  }
+
+  Mock.page({
+    id: "tana-rest", title: "棚(Tana)の残りの細部", root: document.getElementById("mock"), W: 1000, H: 600, groups, steps, initial, render,
+    focus: (S, c, stage) => stage.querySelector(S.set ? ".set" : S.toast ? ".wins" : ".wins"),
+  });
+})();
+</script>
+</body>
+</html>

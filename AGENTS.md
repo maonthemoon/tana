@@ -28,6 +28,7 @@ Windows向けの軽いファイルマネージャー. hikidashi(`maonthemoon/hik
 | `mock-src/window.html` | 起動と窓, 設定の画面. https://claude.ai/artifact/7GPVutfnA7sjHUEKue8Kov (slug `32bcda8b-88ce-4f30-b189-2f6ab172a211`) |
 | `mock-src/browse.html` | 一覧の細部. 初版(並べ替え, フォルダーの位置, 日付, 外で増えたファイル, 絞り込みとフォルダー, Backspace. F85〜F92), 2回目(大量に来たとき. F93, F94)を経て, 通し(F85〜F94)に作り直した. 前の回はgitの履歴(89f2b3c, 6d17969). https://claude.ai/artifact/9ijxzj4pADYJ1qKmKrNTAe (slug `469d150d-b482-4295-b675-1b58a00fde6f`) |
 | `mock-src/modes.html` | モードとFavorites(F37, F38). https://claude.ai/artifact/NX2YjiWBnWa9FGUWNbJWMJ (slug `ae412dae-7c72-4d6f-9a40-156a02dc2455`) |
+| `mock-src/rest.html` | 3つ目の計画の前の残りの細部(右の窓を出したときのフォルダー, 右クリックのWindowsの項目の足し方, 簡易な中身の場所と範囲, hikidashiから入れたときの知らせの言葉. 案として置いたこと). https://claude.ai/artifact/BPV8c6rFJvh4yseaJ1npcN (slug `541f1601-89d6-42f1-9b98-469cfd80cb07`) |
 
 ## 決め方(hikidashi, wakudoriと同じ)
 
