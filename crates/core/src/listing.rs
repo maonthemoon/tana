@@ -1,0 +1,258 @@
+//! フォルダーの項目と, 一覧に出す順序や表記.
+
+mod selection;
+mod watch;
+#[cfg(test)]
+mod tests;
+
+pub use selection::{Selection, SelectionAction, Viewport};
+pub use watch::{AppliedChanges, Change, ChangeBatcher, PendingChanges, Update};
+
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
+use std::time::SystemTime;
+
+use hikidashi_core::migemo;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Attributes {
+    pub directory: bool,
+    pub hidden: bool,
+    pub system: bool,
+    pub online_only: bool,
+}
+
+impl Attributes {
+    pub fn from_windows_bits(bits: u32) -> Self {
+        Self {
+            directory: bits & 0x10 != 0,
+            hidden: bits & 0x2 != 0,
+            system: bits & 0x4 != 0,
+            // OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS
+            online_only: bits & (0x1000 | 0x40000 | 0x400000) != 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Entry {
+    pub name: OsString,
+    pub size: u64,
+    pub modified: Option<SystemTime>,
+    pub attributes: Attributes,
+}
+
+impl Entry {
+    /// 隠し項目を出すときも, これらの項目は薄く描く.
+    pub fn dimmed(&self) -> bool {
+        self.attributes.hidden || self.attributes.system
+    }
+
+    pub fn size_text(&self) -> String {
+        if self.attributes.directory {
+            return String::new();
+        }
+        const KIB: u128 = 1024;
+        let bytes = u128::from(self.size);
+        if bytes < KIB * KIB {
+            let kb = ((bytes + KIB / 2) / KIB).max(u128::from(bytes != 0));
+            return format!("{kb} KB");
+        }
+        let mut unit = KIB * KIB;
+        let mut label = "MB";
+        for next_label in ["GB", "TB", "PB", "EB"] {
+            if bytes < unit * KIB {
+                break;
+            }
+            unit *= KIB;
+            label = next_label;
+        }
+        let tenths = (bytes * 10 + unit / 2) / unit;
+        format!("{}.{} {label}", tenths / 10, tenths % 10)
+    }
+}
+
+/// 現地時刻への変換は呼び出し側で行う.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LocalDateTime {
+    pub year: i32,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+}
+
+impl LocalDateTime {
+    pub fn format(self, current_year: i32) -> String {
+        let Self {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+        } = self;
+        if year == current_year {
+            format!("{month}/{day:02} {hour:02}:{minute:02}")
+        } else {
+            format!("{year:04}/{month:02}/{day:02}")
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SortColumn {
+    Name,
+    Modified,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SortOrder {
+    #[default]
+    NameAscending,
+    NameDescending,
+    ModifiedDescending,
+    ModifiedAscending,
+}
+
+impl SortOrder {
+    pub fn column(self) -> SortColumn {
+        match self {
+            Self::NameAscending | Self::NameDescending => SortColumn::Name,
+            Self::ModifiedDescending | Self::ModifiedAscending => SortColumn::Modified,
+        }
+    }
+
+    pub fn select_column(self, column: SortColumn) -> Self {
+        match (self, column) {
+            (Self::NameAscending, SortColumn::Name) => Self::NameDescending,
+            (Self::ModifiedDescending, SortColumn::Modified) => Self::ModifiedAscending,
+            (_, SortColumn::Name) => Self::NameAscending,
+            (_, SortColumn::Modified) => Self::ModifiedDescending,
+        }
+    }
+
+    pub fn switch_column(self) -> Self {
+        match self.column() {
+            SortColumn::Name => Self::ModifiedDescending,
+            SortColumn::Modified => Self::NameAscending,
+        }
+    }
+
+    fn compare(self, left: &Entry, left_name: &str, right: &Entry, right_name: &str) -> Ordering {
+        right
+            .attributes
+            .directory
+            .cmp(&left.attributes.directory)
+            .then_with(|| {
+                let by_name =
+                    || natural_cmp(left_name, right_name).then_with(|| left.name.cmp(&right.name));
+                match self {
+                    Self::NameAscending => by_name(),
+                    Self::NameDescending => by_name().reverse(),
+                    Self::ModifiedDescending => right.modified.cmp(&left.modified).then_with(by_name),
+                    Self::ModifiedAscending => left.modified.cmp(&right.modified).then_with(by_name),
+                }
+            })
+    }
+}
+
+// 数字の並びは先頭の0を除き, 桁数と各桁で比べる. 整数型の範囲に収まらない名前も比べられる.
+fn natural_cmp(mut left: &str, mut right: &str) -> Ordering {
+    loop {
+        let (Some(a), Some(b)) = (left.chars().next(), right.chars().next()) else {
+            return left.cmp(right);
+        };
+        let order = if a.is_ascii_digit() && b.is_ascii_digit() {
+            let left_rest = left.trim_start_matches(|ch: char| ch.is_ascii_digit());
+            let right_rest = right.trim_start_matches(|ch: char| ch.is_ascii_digit());
+            let left_digits = left[..left.len() - left_rest.len()].trim_start_matches('0');
+            let right_digits = right[..right.len() - right_rest.len()].trim_start_matches('0');
+            left = left_rest;
+            right = right_rest;
+            left_digits
+                .len()
+                .cmp(&right_digits.len())
+                .then_with(|| left_digits.cmp(right_digits))
+        } else {
+            left = &left[a.len_utf8()..];
+            right = &right[b.len_utf8()..];
+            a.cmp(&b)
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+}
+
+/// アプリで1つ持ち, 各窓の一覧を作るときに渡す.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ViewOptions {
+    pub sort: SortOrder,
+    pub show_hidden: bool,
+}
+
+/// 欄の文字が変わるたびに作る. 辞書の展開は各項目で繰り返さない.
+pub struct NameFilter {
+    literal: String,
+    expanded: Option<migemo::Expansion>,
+}
+
+impl NameFilter {
+    pub fn new(query: &str, dict: Option<&migemo::Dict>) -> Self {
+        let literal = query.to_lowercase();
+        let expanded = dict.map(|dict| migemo::expand(&literal, Some(dict)));
+        Self { literal, expanded }
+    }
+
+    fn matches(&self, name: &str, folded: &str) -> bool {
+        folded.contains(&self.literal)
+            || self
+                .expanded
+                .as_ref()
+                .is_some_and(|expanded| expanded.find(name).is_some())
+    }
+}
+
+/// フォルダー1つ分の項目を, 表示から外れているものも含めて持つ.
+#[derive(Default)]
+pub struct Listing {
+    entries: HashMap<OsString, Entry>,
+}
+
+impl Listing {
+    pub fn extend(&mut self, entries: impl IntoIterator<Item = Entry>) {
+        self.entries
+            .extend(entries.into_iter().map(|entry| (entry.name.clone(), entry)));
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn contains(&self, name: &OsStr) -> bool {
+        self.entries.contains_key(name)
+    }
+
+    /// 項目や表示条件が変わったときに, 見える順の一覧を作る.
+    pub fn rows(&self, options: ViewOptions, filter: &NameFilter) -> Vec<&Entry> {
+        let mut rows: Vec<_> = self
+            .entries
+            .values()
+            .filter(|entry| options.show_hidden || !entry.dimmed())
+            .filter_map(|entry| {
+                let name = entry.name.to_string_lossy();
+                let folded = name.to_lowercase();
+                filter.matches(&name, &folded).then_some((entry, folded))
+            })
+            .collect();
+        rows.sort_unstable_by(|(left, left_name), (right, right_name)| {
+            options.sort.compare(left, left_name, right, right_name)
+        });
+        rows.into_iter().map(|(entry, _)| entry).collect()
+    }
+}
