@@ -13,4 +13,4 @@
 
 ## 回答待ち
 
-- 元に戻すで全件を飛ばした(何も戻らなかった)ときの帯の文言. 今は計画の文言のとおり`Undid: moved a.txt back to src (1 skipped)`と出る. 別の文言(例: `Nothing was undone: 1 skipped`)にするか(2つ目の計画のT1のR2).
+- なし.

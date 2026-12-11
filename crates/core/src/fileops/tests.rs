@@ -379,6 +379,17 @@ fn undo_completion_identifies_the_operation_and_reports_skipped_items() {
 }
 
 #[test]
+fn undo_completion_says_nothing_was_undone_when_every_item_was_skipped() {
+    let move_one = UndoAction::Move { entries: vec![pair(r"C:\src\a.txt", r"D:\dst\a.txt")], removed_folders: vec![] };
+    assert_eq!(move_one.completion_text(1), "Nothing was undone: 1 skipped");
+    let copy = UndoAction::Copy { destination: r"D:\dst".into(), created: vec![r"D:\dst\a.txt".into(), r"D:\dst\b.txt".into()] };
+    assert_eq!(copy.completion_text(2), "Nothing was undone: 2 skipped");
+    assert_eq!(copy.completion_text(1), "Undid: copy to dst (1 items to the Recycle Bin) (1 skipped)");
+    let rename = UndoAction::Rename(pair(r"C:\src\a.txt", r"C:\src\b.txt"));
+    assert_eq!(rename.completion_text(1), "Nothing was undone: 1 skipped");
+}
+
+#[test]
 fn clipboard_path_text_keeps_spaces_and_uses_crlf_without_quotes() {
     let first = r"C:\My Files\a.txt";
     let second = r"\\server\share\報告.pptx";

@@ -222,6 +222,11 @@ pub fn recycle_selection<'a>(rows: &'a [OsString], removed: &HashSet<&OsStr>) ->
 impl UndoAction {
     /// 失敗して飛ばした項目の数は, 戻す処理をした呼び出し側から受け取る.
     pub fn completion_text(&self, skipped: usize) -> String {
+        // 1件も戻せなかったときは, 戻ったように読めないよう別の文言にする
+        let total = self.item_total();
+        if total > 0 && skipped >= total {
+            return format!("Nothing was undone: {skipped} skipped");
+        }
         let mut text = match self {
             Self::Copy { destination, created } => format!(
                 "Undid: copy to {} ({} items to the Recycle Bin)",
@@ -257,6 +262,19 @@ impl UndoAction {
         };
         append_skipped(&mut text, skipped);
         text
+    }
+}
+
+impl UndoAction {
+    /// 戻す対象の数. 飛ばした数と比べ, 1件も戻せなかったかを見るのに使う.
+    fn item_total(&self) -> usize {
+        match self {
+            Self::Copy { created, .. } => created.len(),
+            Self::Move { entries, removed_folders } if entries.is_empty() => removed_folders.len(),
+            Self::Move { entries, .. } => entries.len(),
+            Self::Rename(_) => 1,
+            Self::Recycle(entries) => entries.len(),
+        }
     }
 }
 
