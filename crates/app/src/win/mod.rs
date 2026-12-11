@@ -23,6 +23,7 @@ mod netprobe;
 mod open_file;
 mod operation_windows;
 mod paint;
+mod panes;
 mod read_folder;
 mod rename_ui;
 mod single_instance;
@@ -40,7 +41,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use folder_view::{FolderView, HIGHLIGHT_TIMER, LOADING_TIMER, READ_TIMER};
-use list_input::WM_HIDDEN_CHANGED;
+use panes::{pane_from_control, pane_handles};
 use read_folder::WM_FOLDER_READ;
 use tana_core::launch::{starts_with_favorites, target_from_args_with, LaunchTarget};
 use tana_core::placement::{initial_window_rect, Rect};
@@ -76,12 +77,23 @@ const WINDOW_CLASS: PCWSTR = w!("TanaWindow");
 thread_local! {
     // 前面にした順. 最後に使った窓を閉じたら, その前の窓が末尾に残る.
     static WINDOWS: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
-    static SHOW_HIDDEN: Cell<bool> = const { Cell::new(false) };
+    static NEXT_PANE: Cell<usize> = const { Cell::new(1) };
     static NEXT_NUMBER: Cell<u32> = const { Cell::new(1) };
+    static SHOW_HIDDEN: Cell<bool> = const { Cell::new(false) };
 }
 
 struct Window {
     number: u32,
+    // 左右の窓は別々のHWNDを持つ. タイマーのIDはHWNDごとに独立する.
+    // pane_idは右の窓を閉じて開き直しても使い回さない. visitは表示先を変えるたびに進める.
+    pane_id: usize,
+    visit: Cell<usize>,
+    parent: HWND,
+    split: Cell<Option<panes::Split>>,
+    active_right: Cell<bool>,
+    pocket: Cell<bool>,
+    chooser: RefCell<Option<panes::Chooser>>,
+    show_hidden: Cell<bool>,
     view: RefCell<FolderView>,
     e2e: bool,
     scrollbar: Cell<HWND>,
@@ -156,6 +168,7 @@ pub fn run() {
 unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Launch) -> Result<()> {
     let _ole = drag_drop::Ole::initialize()?;
     let opening = launch_target(&launch)?;
+    SHOW_HIDDEN.set(false);
     let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     let instance = HINSTANCE(GetModuleHandleW(None)?.0);
     if RegisterClassW(&WNDCLASSW {
@@ -267,8 +280,18 @@ fn open_target(opening: Opening) -> Result<()> {
 
 /// 棚の窓の状態. `hwnd`が棚の窓でなければ`None`.
 unsafe fn window_of(hwnd: HWND) -> Option<Rc<Window>> {
-    if hwnd.is_invalid() || !WINDOWS.with(|windows| windows.borrow().contains(&hwnd)) {
+    if hwnd.is_invalid() {
         return None;
+    }
+    let root = GetAncestor(hwnd, GA_ROOT);
+    if !WINDOWS.with(|windows| windows.borrow().contains(&root)) {
+        return None;
+    }
+    if hwnd != root {
+        let root = window_of(root)?;
+        if root.right_handle() != hwnd {
+            return None;
+        }
     }
     let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Window;
     if state.is_null() {
@@ -284,29 +307,7 @@ unsafe fn create_window(opening: Opening) -> Result<()> {
     let view = FolderView::new(&target.folder, target.select);
     let title = view.title();
     let (rect, dpi) = startup_placement()?;
-    let window = Rc::new(Window {
-        number: NEXT_NUMBER.get(),
-        view: RefCell::new(view),
-        e2e: std::env::var_os("TANA_E2E").is_some_and(|value| value == "1"),
-        scrollbar: Cell::default(),
-        last_click: Cell::default(),
-        drag_press: RefCell::default(),
-        context_menu: RefCell::default(),
-        drop_registered: Cell::default(),
-        dpi: Cell::new(dpi),
-        edit: Cell::default(),
-        filter_edit: Cell::default(),
-        rename_edit: RefCell::default(),
-        rename_composing: Cell::default(),
-        pending_folder_edit: RefCell::default(),
-        completions: Cell::default(),
-        address: RefCell::default(),
-        writing_address: Cell::default(),
-        dropdown: Cell::default(),
-        favorites: RefCell::new(favorites_ui::FavoritesView::with_column(column)),
-        font: Cell::default(),
-        edit_brush: Cell::default(),
-    });
+    let window = Rc::new(Window::new(view, NEXT_NUMBER.get(), dpi, column, HWND::default()));
     let hwnd = CreateWindowExW(
         WINDOW_EX_STYLE(0),
         WINDOW_CLASS,
@@ -332,7 +333,7 @@ unsafe fn create_window(opening: Opening) -> Result<()> {
         window.number,
         window.view.borrow().folder().display()
     ));
-    window.view.borrow_mut().start(hwnd);
+    window.view.borrow_mut().start(hwnd, window.pane_id);
     window.start_favorites();
     window.refresh_list(hwnd);
     let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
@@ -366,21 +367,15 @@ unsafe fn handle_window_shortcut(msg: &MSG) -> bool {
     if !matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
         return false;
     }
-    let hwnd = GetAncestor(msg.hwnd, GA_ROOT);
-    if !WINDOWS.with(|windows| windows.borrow().contains(&hwnd)) {
-        return false;
-    }
-    let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Window;
-    if state.is_null() {
-        return false;
-    }
-    Rc::increment_strong_count(state);
-    let window = Rc::from_raw(state);
+    let Some((hwnd, window)) = pane_from_control(msg.hwnd) else { return false };
     if msg.wParam.0 == VK_ESCAPE.0 as usize && window.cancel_context_menu(hwnd) {
         return true;
     }
     if window.rename_handle() == msg.hwnd {
         return window.rename_key(hwnd, msg);
+    }
+    if window.pane_shortcut(hwnd, msg) {
+        return true;
     }
     // 編集欄にフォーカスがあっても窓のショートカットは使える.
     if msg.message == WM_KEYDOWN
@@ -388,28 +383,40 @@ unsafe fn handle_window_shortcut(msg: &MSG) -> bool {
         && GetKeyState(VK_SHIFT.0 as i32) >= 0
     {
         if msg.wParam.0 == VK_L.0 as usize && GetKeyState(VK_MENU.0 as i32) >= 0 {
-            window.focus_address();
-            window.show_dropdown(hwnd);
+            if !window.pocket.get() {
+                window.focus_address();
+                if window.has_folder() {
+                    window.show_dropdown(hwnd);
+                }
+            }
             return true;
         }
         if msg.wParam.0 == VK_D.0 as usize && GetKeyState(VK_MENU.0 as i32) >= 0 {
             // 押したままにしても繰り返し足さない.
             if msg.lParam.0 & (1 << 30) == 0 {
-                window.add_favorite(hwnd);
+                if window.has_visible_folder() {
+                    window.add_favorite(hwnd);
+                }
             }
             return true;
         }
         if msg.wParam.0 == VK_W.0 as usize {
-            SendMessageW(hwnd, WM_CLOSE, None, None);
+            SendMessageW(window.root(hwnd), WM_CLOSE, None, None);
             return true;
         }
         if msg.wParam.0 == VK_N.0 as usize {
-            let folder = window.view.borrow().folder().to_path_buf();
-            log_open_result(open_window(folder));
+            if let Some(left) = window_of(window.root(hwnd)) {
+                let folder = left.view.borrow().folder().to_path_buf();
+                log_open_result(open_window(folder));
+            }
             return true;
         }
     }
-    window.dropdown_key(hwnd, msg) || window.on_list_key(hwnd, msg)
+    if window.pocket.get() {
+        return false;
+    }
+    window.dropdown_key(hwnd, msg)
+        || (window.has_visible_folder() || msg.hwnd == window.edit.get()) && window.on_list_key(hwnd, msg)
 }
 
 /// パスの欄と絞り込みの欄のサブクラス. 変換中の文字を欄の中に描き(F106), パスの欄を押したらFavoritesを出す(F38).
@@ -425,11 +432,14 @@ unsafe extern "system" fn field_proc(
         return result;
     }
     let result = DefSubclassProc(hwnd, msg, wp, lp);
-    if msg == WM_LBUTTONDOWN {
+    if matches!(msg, WM_LBUTTONDOWN | WM_PAINT) {
         let parent = GetParent(hwnd).unwrap_or_default();
-        if let Some(window) = window_of(parent) {
-            if window.edit.get() == hwnd && !window.dropdown_open() {
+        if let Some(window) = window_of(parent).filter(|pane| pane.edit.get() == hwnd) {
+            if msg == WM_LBUTTONDOWN && window.has_folder() && !window.dropdown_open() {
                 window.show_dropdown(parent);
+            }
+            if msg == WM_PAINT && !window.has_folder() && GetFocus() != hwnd {
+                window.draw_address_cue(hwnd);
             }
         }
     }
@@ -439,26 +449,15 @@ unsafe extern "system" fn field_proc(
 unsafe fn redraw_icons() {
     if icons::receive() {
         operation_windows::invalidate_icons();
-        for hwnd in WINDOWS.with(|windows| windows.borrow().clone()) {
+        for hwnd in pane_handles() {
             let _ = InvalidateRect(Some(hwnd), None, false);
         }
     }
 }
 
 unsafe fn refresh_filters() {
-    for hwnd in WINDOWS.with(|windows| windows.borrow().clone()) {
+    for hwnd in pane_handles() {
         SendMessageW(hwnd, dict::WM_DICT_READY, None, None);
-    }
-}
-
-fn show_hidden() -> bool {
-    SHOW_HIDDEN.get()
-}
-
-unsafe fn toggle_hidden() {
-    SHOW_HIDDEN.set(!show_hidden());
-    for hwnd in WINDOWS.with(|windows| windows.borrow().clone()) {
-        SendMessageW(hwnd, WM_HIDDEN_CHANGED, None, None);
     }
 }
 
@@ -545,7 +544,7 @@ unsafe fn window_proc_inner(
                 WINDOW_EX_STYLE(0),
                 w!("EDIT"),
                 PCWSTR(path.as_ptr()),
-                WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
                 0,
                 0,
                 0,
@@ -599,19 +598,25 @@ unsafe fn window_proc_inner(
             window.scrollbar.set(scrollbar);
             window.update_font();
             window.update_edit_brush();
-            dark::apply(hwnd);
+            if window.parent.is_invalid() {
+                dark::apply(hwnd);
+            }
             window.layout(hwnd);
             LRESULT(0)
         }
         WM_SIZE => {
+            if wp.0 != SIZE_MINIMIZED as usize {
+                window.note_split_size(hwnd);
+            }
             window.layout(hwnd);
             window.refresh_list(hwnd);
             LRESULT(0)
         }
-        WM_DPICHANGED => {
+        WM_DPICHANGED if window.parent.is_invalid() => {
             window.dpi.set(util::loword(wp.0).into());
             window.update_font();
             let bounds = &*(lp.0 as *const RECT);
+            window.begin_split_adjustment();
             let _ = SetWindowPos(
                 hwnd,
                 None,
@@ -621,6 +626,7 @@ unsafe fn window_proc_inner(
                 bounds.bottom - bounds.top,
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
+            window.end_split_adjustment(hwnd);
             window.layout(hwnd);
             window.refresh_list(hwnd);
             LRESULT(0)
@@ -628,11 +634,17 @@ unsafe fn window_proc_inner(
         WM_SETTINGCHANGE | WM_THEMECHANGED => {
             theme::update_from_windows();
             window.update_edit_brush();
-            dark::apply(hwnd);
+            if window.parent.is_invalid() {
+                dark::apply(hwnd);
+                if let Some(right) = window_of(window.right_handle()) {
+                    right.update_edit_brush();
+                    let _ = InvalidateRect(Some(window.right_handle()), None, false);
+                }
+            }
             let _ = InvalidateRect(Some(hwnd), None, false);
             DefWindowProcW(hwnd, msg, wp, lp)
         }
-        WM_ACTIVATE if util::loword(wp.0) != WA_INACTIVE as u16 => {
+        WM_ACTIVATE if window.parent.is_invalid() && util::loword(wp.0) != WA_INACTIVE as u16 => {
             WINDOWS.with(|windows| {
                 let mut windows = windows.borrow_mut();
                 if let Some(index) = windows.iter().position(|&window| window == hwnd) {
@@ -653,8 +665,7 @@ unsafe fn window_proc_inner(
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
-            let side = window.paint_side();
-            paint::paint(hwnd, window.font.get(), window.dpi.get(), &window.view.borrow(), &side);
+            paint::paint(hwnd, &window);
             LRESULT(0)
         }
         WM_DRAWITEM if lp.0 != 0 => {
@@ -674,9 +685,18 @@ unsafe fn window_proc_inner(
                         window.dropdown_query_changed(hwnd);
                     }
                 }
+                EN_SETFOCUS => {
+                    window.activate_pane(hwnd);
+                    if !window.has_folder() {
+                        let _ = InvalidateRect(Some(window.edit.get()), None, false);
+                    }
+                }
                 EN_KILLFOCUS => {
                     window.address_changed(hwnd, true);
                     window.address_lost_focus();
+                    if !window.has_folder() {
+                        let _ = InvalidateRect(Some(window.edit.get()), None, false);
+                    }
                 }
                 _ => {}
             }
@@ -686,13 +706,19 @@ unsafe fn window_proc_inner(
             window.favorites_changed(hwnd);
             LRESULT(0)
         }
-        WM_COMMAND if lp.0 == window.filter_edit.get().0 as isize && (wp.0 >> 16) as u32 == EN_CHANGE => {
-            if let Ok(text) = util::edit_text(window.filter_edit.get()).into_string() {
-                window.set_filter(hwnd, text);
+        WM_COMMAND if lp.0 == window.filter_edit.get().0 as isize && lp.0 != 0 => {
+            match (wp.0 >> 16) as u32 {
+                EN_SETFOCUS => window.activate_pane(hwnd),
+                EN_CHANGE => {
+                    if let Ok(text) = util::edit_text(window.filter_edit.get()).into_string() {
+                        window.set_filter(hwnd, text);
+                    }
+                }
+                _ => {}
             }
             LRESULT(0)
         }
-        WM_CHAR if wp.0 >= 0x20 && wp.0 != 0x7f => {
+        WM_CHAR if window.has_visible_folder() && wp.0 >= 0x20 && wp.0 != 0x7f => {
             if wp.0 != b' ' as usize {
                 let edit = window.filter_edit.get();
                 let _ = ShowWindow(edit, SW_SHOWNA);
@@ -701,7 +727,7 @@ unsafe fn window_proc_inner(
             }
             LRESULT(0)
         }
-        address::WM_ADDRESS_READY => {
+        address::WM_ADDRESS_READY if lp.0 as usize == window.pane_id => {
             window.address_ready(hwnd, wp.0);
             LRESULT(0)
         }
@@ -711,7 +737,7 @@ unsafe fn window_proc_inner(
             }
             LRESULT(0)
         }
-        WM_FOLDER_READ => {
+        WM_FOLDER_READ if lp.0 as usize == window.pane_id => {
             window.view.borrow_mut().schedule_read(hwnd, wp.0);
             LRESULT(0)
         }
@@ -721,9 +747,9 @@ unsafe fn window_proc_inner(
             }
             LRESULT(0)
         }
-        watch_folder::WM_FOLDER_WATCH => {
+        watch_folder::WM_FOLDER_WATCH if lp.0 as usize == window.pane_id => {
             let page = window.list_layout(hwnd).page;
-            if window.view.borrow_mut().watch_message(hwnd, wp.0, window.number, show_hidden(), page) {
+            if window.view.borrow_mut().watch_message(hwnd, wp.0, window.pane_id, window.number, window.show_hidden.get(), page) {
                 window.refresh_list(hwnd);
             }
             LRESULT(0)
@@ -735,7 +761,7 @@ unsafe fn window_proc_inner(
         }
         WM_TIMER if wp.0 == READ_TIMER => {
             let page = window.list_layout(hwnd).page;
-            if window.view.borrow_mut().receive(hwnd, window.number, show_hidden(), page) {
+            if window.view.borrow_mut().receive(hwnd, window.pane_id, window.number, window.show_hidden.get(), page) {
                 window.refresh_list(hwnd);
             }
             LRESULT(0)
@@ -753,17 +779,12 @@ unsafe fn window_proc_inner(
             }
             LRESULT(0)
         }
-        WM_HIDDEN_CHANGED => {
-            window.view.borrow_mut().clear_revealed();
-            window.update_rows(hwnd);
-            LRESULT(0)
-        }
-        context_menu::WM_READY => {
+        context_menu::WM_READY if lp.0 as usize == window.pane_id => {
             window.context_ready(hwnd);
             LRESULT(0)
         }
         context_menu::WM_INVOKE_FAILED => {
-            if wp.0 == window.number as usize {
+            if wp.0 == window.pane_id && lp.0 as usize == window.visit.get() {
                 window.show_file_status(hwnd, "Couldn't run Windows item".into());
             }
             LRESULT(0)
@@ -772,13 +793,17 @@ unsafe fn window_proc_inner(
             window.context_ready(hwnd);
             LRESULT(0)
         }
-        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => {
+        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK if window.has_visible_folder() => {
             window.context_press(hwnd, lp);
             LRESULT(0)
         }
-        WM_RBUTTONUP => {
+        WM_RBUTTONUP if window.has_visible_folder() => {
             window.context_release(hwnd, lp);
             LRESULT(0)
+        }
+        WM_SETFOCUS => {
+            window.activate_pane(hwnd);
+            DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_KILLFOCUS => {
             window.cancel_context_menu(hwnd);
@@ -787,7 +812,8 @@ unsafe fn window_proc_inner(
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             window.cancel_context_menu(hwnd);
             let (x, y) = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
-            if !window.favorites_click(hwnd, x, y) {
+            if !window.split_click(hwnd, x, y) && !window.favorites_click(hwnd, x, y)
+                && window.has_visible_folder() {
                 window.on_list_click(hwnd, wp, lp, msg == WM_LBUTTONDBLCLK);
             }
             LRESULT(0)
@@ -818,21 +844,32 @@ unsafe fn window_proc_inner(
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {
-            window.on_wheel(hwnd, (wp.0 >> 16) as i16);
+            window.wheel_at(hwnd, lp, (wp.0 >> 16) as i16);
             LRESULT(0)
         }
-        WM_VSCROLL if lp.0 == window.scrollbar.get().0 as isize => {
+        WM_VSCROLL if lp.0 == window.scrollbar.get().0 as isize && lp.0 != 0 => {
+            if GetFocus() == window.scrollbar.get() {
+                let _ = SetFocus(Some(hwnd));
+            }
             window.on_scroll(hwnd, SCROLLBAR_COMMAND(util::loword(wp.0).into()));
             LRESULT(0)
         }
         WM_XBUTTONUP => {
-            window.on_mouse_history(hwnd, (wp.0 >> 16) as u16 == XBUTTON2);
+            if window.has_visible_folder() {
+                window.on_mouse_history(hwnd, (wp.0 >> 16) as u16 == XBUTTON2);
+            }
             LRESULT(1)
         }
         // APPCOMMAND_BROWSER_BACKWARD / APPCOMMAND_BROWSER_FORWARD
         WM_APPCOMMAND => match (lp.0 >> 16) & 0x0fff {
             command @ (1 | 2) => {
-                window.on_mouse_history(hwnd, command == 2);
+                if let Some(right) = window_of(window.right_handle()).filter(|_| window.active_right.get()) {
+                    if right.has_visible_folder() {
+                        right.on_mouse_history(window.right_handle(), command == 2);
+                    }
+                } else if window.has_visible_folder() {
+                    window.on_mouse_history(hwnd, command == 2);
+                }
                 LRESULT(1)
             }
             _ => DefWindowProcW(hwnd, msg, wp, lp),
@@ -843,7 +880,7 @@ unsafe fn window_proc_inner(
                 let _ = windows::Win32::System::Ole::RevokeDragDrop(hwnd);
             }
             window.view.borrow_mut().cancel(hwnd);
-            if !window.edit.get().is_invalid() {
+            if window.parent.is_invalid() && !window.edit.get().is_invalid() {
                 diag::log(&format!("window: close {}", window.number));
             }
             LRESULT(0)
@@ -853,6 +890,42 @@ unsafe fn window_proc_inner(
 }
 
 impl Window {
+    fn new(view: FolderView, number: u32, dpi: u32, column: bool, parent: HWND) -> Self {
+        let pane_id = NEXT_PANE.get();
+        NEXT_PANE.set(pane_id + 1);
+        Self {
+            number,
+            pane_id,
+            visit: Cell::new(0),
+            parent,
+            split: Cell::default(),
+            active_right: Cell::default(),
+            pocket: Cell::default(),
+            chooser: RefCell::default(),
+            show_hidden: Cell::new(SHOW_HIDDEN.get()),
+            view: RefCell::new(view),
+            e2e: std::env::var_os("TANA_E2E").is_some_and(|value| value == "1"),
+            scrollbar: Cell::default(),
+            last_click: Cell::default(),
+            drag_press: RefCell::default(),
+            context_menu: RefCell::default(),
+            drop_registered: Cell::default(),
+            dpi: Cell::new(dpi),
+            edit: Cell::default(),
+            filter_edit: Cell::default(),
+            rename_edit: RefCell::default(),
+            rename_composing: Cell::default(),
+            pending_folder_edit: RefCell::default(),
+            completions: Cell::default(),
+            address: RefCell::default(),
+            writing_address: Cell::default(),
+            dropdown: Cell::default(),
+            favorites: RefCell::new(favorites_ui::FavoritesView::with_column(column)),
+            font: Cell::default(),
+            edit_brush: Cell::default(),
+        }
+    }
+
     unsafe fn show_file_status(&self, hwnd: HWND, text: String) {
         {
             let mut view = self.view.borrow_mut();
@@ -864,9 +937,8 @@ impl Window {
     }
 
     unsafe fn update_path(&self, hwnd: HWND) {
-        let title = self.view.borrow().title();
         self.last_click.take();
-        let _ = SetWindowTextW(hwnd, PCWSTR(title.as_ptr()));
+        self.update_title(hwnd);
         self.restore_address(hwnd);
     }
 
@@ -898,13 +970,17 @@ impl Window {
 
     unsafe fn layout(&self, hwnd: HWND) {
         let edit = self.edit.get();
-        let mut client = RECT::default();
-        if edit.is_invalid() || GetClientRect(hwnd, &mut client).is_err() {
+        if edit.is_invalid() {
+            return;
+        }
+        self.layout_split(hwnd);
+        let client = self.pane_client(hwnd);
+        if self.pocket.get() {
             return;
         }
         let left = self.pane_left();
         for (field, rect) in [
-            (edit, paint::edit_rect(left, client.right, self.dpi.get())),
+            (edit, paint::edit_rect(left, client.right, self.dpi.get(), !self.is_right())),
             (self.filter_edit.get(), paint::filter_edit_rect(left, client.right, self.dpi.get())),
         ] {
             let _ = MoveWindow(field, rect.left, rect.top, rect.right - rect.left,

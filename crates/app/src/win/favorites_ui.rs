@@ -159,9 +159,8 @@ impl Window {
     pub unsafe fn update_dropdown(&self, hwnd: HWND) {
         let dropdown = self.dropdown.get();
         let dpi = self.dpi.get();
-        let mut client = RECT::default();
-        let _ = GetClientRect(hwnd, &mut client);
-        let bounds = paint::path_rect(self.pane_left(), client.right, dpi);
+        let client = self.pane_client(hwnd);
+        let bounds = paint::path_rect(self.pane_left(), client.right, dpi, !self.is_right());
         let top = bounds.bottom + scale(4, dpi);
         let status_top = self.list_layout(hwnd).status_top;
         let shown = {
@@ -287,7 +286,7 @@ impl Window {
 
     unsafe fn confirm_remove(&self, hwnd: HWND, path: &str) {
         self.favorites.borrow_mut().confirming = true;
-        if let Err(error) = fav_dialog::show(hwnd, path.to_owned()) {
+        if let Err(error) = fav_dialog::show(self.root(hwnd), hwnd, path.to_owned()) {
             self.favorites.borrow_mut().confirming = false;
             diag::log(&format!("error: confirm: {error}"));
         }
@@ -318,6 +317,7 @@ impl Window {
             self.update_dropdown(hwnd);
         }
         self.log_column();
+        self.refresh_chooser(hwnd);
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
 
@@ -353,6 +353,9 @@ impl Window {
 
     /// `☆`と左の欄を押した. 受けたら`true`.
     pub unsafe fn favorites_click(&self, hwnd: HWND, x: i32, y: i32) -> bool {
+        if self.is_right() {
+            return false;
+        }
         let dpi = self.dpi.get();
         let star = paint::star_rect(self.pane_left(), dpi);
         if x >= star.left && x < star.right && y >= star.top && y < star.bottom {

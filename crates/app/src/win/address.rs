@@ -1,13 +1,13 @@
 //! パス欄の操作と, 画面の処理から切り離した存在確認・補完.
 
-use super::{diag, full_path, netprobe, open_file, paint, read_folder, show_hidden, util, within::within, Window};
+use super::{diag, full_path, netprobe, open_file, paint, read_folder, window_of, util, within::within, Window};
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use tana_core::address::{completion_names, completion_parts, normalize, normalize_candidates};
 use tana_core::listing::{Attributes, ReadGeneration, ReadTicket};
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, EM_SCROLLCARET, EM_SETSEL};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
@@ -80,6 +80,7 @@ impl Window {
         let _ = ShowWindow(self.completions.get(), SW_HIDE);
         if !lost_focus && self.view.borrow_mut().address_error.take().is_some() {
             let _ = InvalidateRect(Some(hwnd), None, false);
+            self.invalidate_split(hwnd);
         }
     }
 
@@ -98,8 +99,8 @@ impl Window {
         }
         let input = util::edit_text(self.edit.get()).to_string_lossy().into_owned();
         let Some(path) = normalize(&input, |name| std::env::var(name).ok()) else { return };
-        let folder = self.view.borrow().folder().to_path_buf();
-        let include_hidden = show_hidden();
+        let folder = self.address_base();
+        let include_hidden = self.show_hidden.get();
         self.start_address_work(hwnd, true, move |ticket| {
             Reply::Completed(complete_dirs(&folder, &path, include_hidden, ticket))
         });
@@ -120,7 +121,7 @@ impl Window {
             self.show_not_found(hwnd, input.trim());
             return;
         }
-        let folder = self.view.borrow().folder().to_path_buf();
+        let folder = self.address_base();
         self.start_address_work(hwnd, false, move |ticket| {
             let candidates = candidate.into_iter().chain(paths.iter().map(|path| folder.join(path)));
             let result = candidates
@@ -130,6 +131,15 @@ impl Window {
             Reply::Checked { path: paths.first().cloned().unwrap_or(input), result }
         });
         let _ = SetFocus(Some(hwnd));
+    }
+
+    unsafe fn address_base(&self) -> PathBuf {
+        if !self.has_folder() {
+            if let Some(left) = window_of(self.parent) {
+                return left.view.borrow().folder().to_path_buf();
+            }
+        }
+        self.view.borrow().folder().to_path_buf()
     }
 
     fn start_address_work(
@@ -142,13 +152,14 @@ impl Window {
         let ticket = address.reading.begin();
         let (send, receive) = mpsc::channel();
         let window = hwnd.0 as usize;
+        let pane = self.pane_id;
         address.completing = completing;
         match std::thread::Builder::new().name("tana-address".into()).spawn(move || {
             let reply = work(&ticket);
             if !ticket.cancelled() && send.send(reply).is_ok() {
                 let _ = unsafe {
                     PostMessageW(Some(HWND(window as *mut _)), WM_ADDRESS_READY,
-                        WPARAM(ticket.number()), LPARAM(0))
+                        WPARAM(ticket.number()), LPARAM(pane as isize))
                 };
             }
         }) {
@@ -241,12 +252,32 @@ impl Window {
             return;
         }
         let dpi = self.dpi.get();
-        let mut client = RECT::default();
-        let _ = GetClientRect(hwnd, &mut client);
-        let bounds = paint::path_rect(self.pane_left(), client.right, dpi);
+        let client = self.pane_client(hwnd);
+        let bounds = paint::path_rect(self.pane_left(), client.right, dpi, !self.is_right());
         let height = paint::completion_row_height(dpi) * count as i32 + 2;
         let _ = SetWindowPos(self.completions.get(), Some(HWND_TOP), bounds.left, bounds.bottom,
             bounds.right - bounds.left, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    pub unsafe fn draw_address_cue(&self, edit: HWND) {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Graphics::Gdi::*;
+        if GetWindowTextLengthW(edit) != 0 {
+            return;
+        }
+        let mut bounds = RECT::default();
+        if GetClientRect(edit, &mut bounds).is_err() {
+            return;
+        }
+        let hdc = GetDC(Some(edit));
+        if !hdc.is_invalid() {
+            let previous = SelectObject(hdc, self.font.get().into());
+            SetBkMode(hdc, TRANSPARENT);
+            paint::draw_text(hdc, "Type a path or pick a favorite", super::theme::pal().text_tertiary,
+                bounds, DT_LEFT | DT_END_ELLIPSIS);
+            SelectObject(hdc, previous);
+            ReleaseDC(Some(edit), hdc);
+        }
     }
 
     pub unsafe fn draw_completions(&self, item: &DRAWITEMSTRUCT) {

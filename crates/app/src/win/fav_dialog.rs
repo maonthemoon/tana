@@ -31,6 +31,7 @@ const HEIGHT: i32 = 128;
 
 struct Confirm {
     owner: HWND,
+    pane: HWND,
     previous_focus: HWND,
     blocked: Cell<bool>,
     answered: Cell<bool>,
@@ -66,7 +67,7 @@ pub unsafe fn register(instance: HINSTANCE) -> Result<()> {
 }
 
 /// `owner`の上に出す. 答えは`owner`の`remove_answered`に返す.
-pub unsafe fn show(owner: HWND, path: String) -> Result<()> {
+pub unsafe fn show(owner: HWND, pane: HWND, path: String) -> Result<()> {
     let instance = HINSTANCE(GetModuleHandleW(None)?.0);
     let dpi = match GetDpiForWindow(owner) {
         0 => 96,
@@ -97,6 +98,7 @@ pub unsafe fn show(owner: HWND, path: String) -> Result<()> {
     let was_active = GetForegroundWindow() == owner;
     let state = Rc::new(Confirm {
         owner,
+        pane,
         previous_focus,
         blocked: Cell::new(false),
         answered: Cell::new(false),
@@ -195,8 +197,8 @@ unsafe fn finish(hwnd: HWND, state: &Confirm, remove: bool) {
             let _ = SetFocus(Some(state.owner));
         }
     }
-    if let Some(window) = window_of(state.owner) {
-        window.remove_answered(state.owner, &state.path, remove);
+    if let Some(window) = window_of(state.pane) {
+        window.remove_answered(state.pane, &state.path, remove);
     }
 }
 
@@ -294,8 +296,8 @@ unsafe fn confirm_message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             unblock(&state);
             // 答えずに壊れた(操作した窓が閉じたなど)ときは, 外さなかったことにする.
             if !state.answered.replace(true) {
-                if let Some(window) = window_of(state.owner) {
-                    window.remove_answered(state.owner, &state.path, false);
+                if let Some(window) = window_of(state.pane) {
+                    window.remove_answered(state.pane, &state.path, false);
                 }
             }
         }

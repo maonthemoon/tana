@@ -1,18 +1,16 @@
 //! 一覧に対するキー, マウス, スクロールバーの操作.
 
-use super::{drag_out, open_file, paint, show_hidden, toggle_hidden, Window};
+use super::{diag, drag_out, open_file, paint, pane_handles, window_of, Window, SHOW_HIDDEN};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use tana_core::fileops::ClipboardCommand;
 use tana_core::listing::{ScrollPosition, SelectionAction};
-use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Controls::SetScrollInfo;
 use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-
-pub const WM_HIDDEN_CHANGED: u32 = WM_APP + 5;
 
 pub(super) struct DragPress {
     x: i32,
@@ -30,11 +28,10 @@ enum Move {
 
 impl Window {
     pub unsafe fn list_layout(&self, hwnd: HWND) -> paint::Layout {
-        let mut client = RECT::default();
-        let _ = GetClientRect(hwnd, &mut client);
+        let client = self.pane_client(hwnd);
         let view = self.view.borrow();
         paint::Layout::new(client, self.dpi.get(), view.rows.len(), !view.navigation.filter().is_empty(),
-            self.pane_left())
+            self.pane_left(), !self.is_right())
     }
 
     pub unsafe fn refresh_list(&self, hwnd: HWND) {
@@ -47,17 +44,17 @@ impl Window {
             if let Some(index) = self.rename_row(&view) {
                 view.scroll.reveal(index, count, layout.page);
             }
-            if self.e2e {
-                view.log_view(self.number);
-                view.log_filter(self.number, show_hidden());
+            if self.e2e && self.has_folder() {
+                let side = if self.is_right() { "right" } else { "left" };
+                view.log_view(self.number, side);
+                view.log_filter(self.number, self.show_hidden.get());
             }
             (count, view.scroll.top())
         };
         let bar = self.scrollbar.get();
         if !bar.is_invalid() {
-            if layout.scrollbar {
-                let mut client = RECT::default();
-                let _ = GetClientRect(hwnd, &mut client);
+            if layout.scrollbar && !self.pocket.get() {
+                let client = self.pane_client(hwnd);
                 let _ = SetWindowPos(bar, None, layout.list_right, layout.rows_top,
                     client.right - layout.list_right, layout.status_top - layout.rows_top,
                     SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
@@ -73,8 +70,11 @@ impl Window {
                 let _ = ShowWindow(bar, SW_HIDE);
             }
         }
-        self.sync_rename(hwnd, &layout);
+        if self.has_visible_folder() {
+            self.sync_rename(hwnd, &layout);
+        }
         let _ = InvalidateRect(Some(hwnd), None, false);
+        self.invalidate_split(hwnd);
     }
 
     unsafe fn select_row(&self, hwnd: HWND, action: SelectionAction) {
@@ -140,14 +140,25 @@ impl Window {
     unsafe fn restart_view(&self, hwnd: HWND, select: Option<OsString>) {
         self.close_rename(hwnd);
         self.pending_folder_edit.borrow_mut().take();
-        self.view.borrow_mut().restart(hwnd, select);
+        self.visit.set(self.visit.get() + 1);
+        self.cancel_context_menu(hwnd);
+        self.view.borrow_mut().restart(hwnd, self.pane_id, select);
+        if self.is_right() {
+            diag::log(&format!("pane: right {}", self.view.borrow().folder().display()));
+        }
         self.update_path(hwnd);
         self.sync_filter_edit(hwnd);
         self.refresh_list(hwnd);
     }
 
     pub unsafe fn visit_address(&self, hwnd: HWND, folder: &Path, select: Option<OsString>) {
-        let changed = self.view.borrow_mut().navigation.open_path(folder.as_os_str());
+        let first = self.chooser.borrow_mut().take().is_some();
+        let changed = if first {
+            self.view.borrow_mut().navigation = tana_core::navigation::Navigation::with_path(folder.as_os_str());
+            true
+        } else {
+            self.view.borrow_mut().navigation.open_path(folder.as_os_str())
+        };
         if changed || select.is_some() {
             self.view.borrow_mut().navigation.set_filter("");
             self.restart_view(hwnd, select);
@@ -195,7 +206,7 @@ impl Window {
 
     pub unsafe fn update_rows(&self, hwnd: HWND) {
         let page = self.list_layout(hwnd).page;
-        self.view.borrow_mut().update_rows(show_hidden(), page);
+        self.view.borrow_mut().update_rows(self.show_hidden.get(), page);
         self.refresh_list(hwnd);
     }
 
@@ -309,7 +320,7 @@ impl Window {
         let ctrl = held(VK_CONTROL);
         let shift = held(VK_SHIFT);
         let alt = held(VK_MENU);
-        if alt && !ctrl && !shift {
+        if self.has_folder() && alt && !ctrl && !shift {
             let movement = match key {
                 VK_UP => Move::Up,
                 VK_LEFT => Move::Back,
@@ -319,7 +330,7 @@ impl Window {
             self.navigate(hwnd, movement);
             return true;
         }
-        if ctrl && !shift && !alt {
+        if self.has_folder() && ctrl && !shift && !alt {
             match key {
                 VK_S => {
                     let mut view = self.view.borrow_mut();
@@ -331,7 +342,15 @@ impl Window {
                 VK_H => {
                     // キーを押したままにしても隠しファイルの表示を繰り返し切り替えない.
                     if msg.lParam.0 & (1 << 30) == 0 {
-                        toggle_hidden();
+                        let show = !SHOW_HIDDEN.get();
+                        SHOW_HIDDEN.set(show);
+                        for pane_hwnd in pane_handles() {
+                            if let Some(pane) = window_of(pane_hwnd) {
+                                pane.show_hidden.set(show);
+                                pane.view.borrow_mut().clear_revealed();
+                                pane.update_rows(pane_hwnd);
+                            }
+                        }
                     }
                     return true;
                 }
@@ -341,14 +360,14 @@ impl Window {
         if alt {
             return false;
         }
-        if key == VK_F5 && !ctrl && !shift {
+        if self.has_folder() && key == VK_F5 && !ctrl && !shift {
             if msg.lParam.0 & (1 << 30) == 0 {
-                self.view.borrow_mut().reread(hwnd, false);
+                self.view.borrow_mut().reread(hwnd, self.pane_id, false);
                 self.refresh_list(hwnd);
             }
             return true;
         }
-        if key == VK_N && ctrl && shift {
+        if self.has_folder() && key == VK_N && ctrl && shift {
             if msg.lParam.0 & (1 << 30) == 0 {
                 self.create_folder(hwnd);
             }

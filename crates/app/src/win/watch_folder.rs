@@ -37,7 +37,7 @@ impl Watch {
 }
 
 // 先に監視を登録し, 初回の列挙中の知らせも拾う.
-pub fn start(window: usize, folder: PathBuf, ticket: ReadTicket) -> Option<Watch> {
+pub fn start(window: usize, pane: usize, folder: PathBuf, ticket: ReadTicket) -> Option<Watch> {
     let (stop, events) = mpsc::channel();
     let (send, changes) = mpsc::sync_channel(8);
     let (ready, registered) = mpsc::channel();
@@ -73,7 +73,7 @@ pub fn start(window: usize, folder: PathBuf, ticket: ReadTicket) -> Option<Watch
                     && unsafe {
                         PostMessageW(
                             Some(HWND(window as *mut _)), WM_FOLDER_WATCH,
-                            WPARAM(generation), LPARAM(0),
+                            WPARAM(generation), LPARAM(pane as isize),
                         )
                         .is_ok()
                     }

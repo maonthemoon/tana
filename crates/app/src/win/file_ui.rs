@@ -6,7 +6,7 @@ use super::clipboard::{self, Reply, Request};
 use super::drag_drop::PendingDrop;
 use super::fileops::{self, ConflictFile, Event, Job, JobId, Outcome, RunningJob};
 use super::operation_windows::{self, ConflictRow, TOAST_HEIGHT, TOAST_WIDTH};
-use super::{diag, read_folder, Window, WINDOWS};
+use super::{diag, pane_handles, read_folder, window_of, Window};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -53,6 +53,9 @@ pub fn initialize(sink: HWND) -> io::Result<()> {
 struct Origin {
     hwnd: HWND,
     number: u32,
+    pane: usize,
+    visit: usize,
+    owner: HWND,
     monitor: HMONITOR,
     dpi: u32,
 }
@@ -62,25 +65,24 @@ impl Origin {
         Self {
             hwnd,
             number: window.number,
+            pane: window.pane_id,
+            visit: window.visit.get(),
+            owner: window.root(hwnd),
             monitor: MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
             dpi: window.dpi.get(),
         }
     }
 
     unsafe fn window(self) -> Option<Rc<Window>> {
-        if !WINDOWS.with_borrow(|windows| windows.contains(&self.hwnd)) {
-            return None;
-        }
-        let state = GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) as *const Window;
-        if state.as_ref()?.number != self.number {
-            return None;
-        }
-        Rc::increment_strong_count(state);
-        Some(Rc::from_raw(state))
+        window_of(self.hwnd).filter(|window| window.pane_id == self.pane)
+    }
+
+    unsafe fn current_view(self) -> Option<Rc<Window>> {
+        self.window().filter(|window| window.visit.get() == self.visit)
     }
 
     unsafe fn status(self, text: String) {
-        if let Some(window) = self.window() {
+        if let Some(window) = self.current_view() {
             window.show_file_status(self.hwnd, text);
         }
     }
@@ -151,6 +153,7 @@ struct Transfer {
     origin: Origin,
     operation: Operation,
     destination: PathBuf,
+    pane_send: bool,
     cut_sequence: Option<u32>,
     started: Instant,
     progress: TransferProgress,
@@ -221,6 +224,7 @@ impl Operations {
                     origin,
                     operation,
                     destination,
+                    pane_send: matches!(action, "copy" | "move"),
                     cut_sequence,
                     started,
                     progress: TransferProgress::default(),
@@ -320,8 +324,9 @@ impl Operations {
                 continue;
             }
             let conflict = transfer.conflict.take().unwrap();
-            if owner.window().is_some() && !transfer.running.cancel.load(Ordering::Relaxed) {
-                transfer.dialog = show_conflict(transfer.running.id, owner.hwnd, &transfer.destination, conflict);
+            if window_of(owner.owner).is_some_and(|window| window.number == owner.number)
+                && !transfer.running.cancel.load(Ordering::Relaxed) {
+                transfer.dialog = show_conflict(transfer.running.id, owner.owner, &transfer.destination, conflict);
                 if transfer.dialog.is_some() {
                     modal_owners.insert(owner.number);
                 }
@@ -336,7 +341,16 @@ impl Operations {
         let summary = &outcome.summary;
         let destination = transfer.destination.as_os_str();
         let operation = transfer.operation;
-        transfer.origin.status(summary.status_text(operation, destination));
+        let status = summary.status_text(operation, destination);
+        if transfer.pane_send {
+            for hwnd in pane_handles() {
+                if let Some(window) = window_of(hwnd).filter(|window| window.root(hwnd) == transfer.origin.owner) {
+                    window.show_file_status(hwnd, status.clone());
+                }
+            }
+        } else {
+            transfer.origin.status(status);
+        }
         if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == transfer.running.id) {
             let (title, line) = summary.notification_text(operation, destination);
             operation_windows::set_toast(toast.hwnd, &title, &line, 1.0, true);
@@ -347,7 +361,21 @@ impl Operations {
         if let Some(sequence) = transfer.cut_sequence.filter(|_| !summary.canceled) {
             let _ = self.clipboard.send.send((0, Request::ClearCut(sequence)));
         }
-        self.undo.record_transfer(
+        let mut changed_folders = HashSet::from([transfer.destination.clone()]);
+        changed_folders.extend(outcome.moved.iter().filter_map(|pair| Path::new(&pair.source).parent().map(Path::to_path_buf)));
+        changed_folders.extend(outcome.created.iter().filter_map(|path| Path::new(path).parent().map(Path::to_path_buf)));
+        for hwnd in pane_handles() {
+            if let Some(window) = window_of(hwnd) {
+                let view = window.view.borrow();
+                if changed_folders.contains(view.folder()) && !view.is_watching() {
+                    drop(view);
+                    window.view.borrow_mut().reread(hwnd, window.pane_id, false);
+                    window.refresh_list(hwnd);
+                }
+            }
+        }
+        self.undo.record_transfer_for(
+            Some(transfer.origin.pane),
             transfer.running.id as u64,
             operation,
             transfer.destination.into_os_string(),

@@ -315,16 +315,32 @@ pub struct TransferChanges {
 
 #[derive(Default)]
 pub struct UndoStack {
-    records: Vec<Option<UndoRecord>>,
+    records: Vec<(Option<usize>, Option<UndoRecord>)>,
 }
 
 impl UndoStack {
     pub fn push(&mut self, record: UndoRecord, replaced: bool) {
-        self.records.push((!replaced).then_some(record));
+        self.push_for(None, record, replaced);
+    }
+
+    pub fn push_for(&mut self, pane: Option<usize>, record: UndoRecord, replaced: bool) {
+        self.records.push((pane, (!replaced).then_some(record)));
     }
 
     pub fn record_transfer(
         &mut self,
+        operation_id: u64,
+        operation: Operation,
+        destination: OsString,
+        changes: TransferChanges,
+        replaced: bool,
+    ) {
+        self.record_transfer_for(None, operation_id, operation, destination, changes, replaced);
+    }
+
+    pub fn record_transfer_for(
+        &mut self,
+        pane: Option<usize>,
         operation_id: u64,
         operation: Operation,
         destination: OsString,
@@ -340,13 +356,45 @@ impl UndoStack {
             }
             _ => return,
         };
-        self.push(UndoRecord { operation_id, action }, replaced);
+        self.push_for(pane, UndoRecord { operation_id, action }, replaced);
     }
 
     pub fn pop(&mut self) -> Result<UndoRecord, UndoUnavailable> {
-        self.records
-            .pop()
-            .ok_or(UndoUnavailable::Empty)?
-            .ok_or(UndoUnavailable::Replaced)
+        self.pop_matching(|_| true)
+    }
+
+    pub fn pop_for(&mut self, pane: usize) -> Result<UndoRecord, UndoUnavailable> {
+        self.pop_matching(|owner| owner.is_none_or(|owner| owner == pane))
+    }
+
+    fn pop_matching(&mut self, matches: impl Fn(Option<usize>) -> bool) -> Result<UndoRecord, UndoUnavailable> {
+        let index = self.records.iter().rposition(|(owner, _)| matches(*owner));
+        let Some(index) = index else { return Err(UndoUnavailable::Empty) };
+        self.records.remove(index).1.ok_or(UndoUnavailable::Replaced)
+    }
+}
+
+#[cfg(test)]
+mod undo_stack_tests {
+    use super::*;
+
+    fn record(operation_id: u64) -> UndoRecord {
+        UndoRecord {
+            operation_id,
+            action: UndoAction::Rename(PathPair {
+                source: "old.txt".into(),
+                destination: "new.txt".into(),
+            }),
+        }
+    }
+
+    #[test]
+    fn pane_undo_skips_newer_records_from_other_panes() {
+        let mut undo = UndoStack::default();
+        undo.push_for(Some(1), record(1), false);
+        undo.push_for(Some(2), record(2), false);
+
+        assert_eq!(undo.pop_for(1).unwrap().operation_id, 1);
+        assert_eq!(undo.pop_for(2).unwrap().operation_id, 2);
     }
 }

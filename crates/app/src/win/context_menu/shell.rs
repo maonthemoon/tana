@@ -99,7 +99,7 @@ impl Drop for Menu {
 }
 
 impl Menu {
-    pub fn invoke(self, command: u32, x: i32, y: i32, origin: usize, number: u32) {
+    pub fn invoke(self, command: u32, x: i32, y: i32, origin: usize, pane: usize, visit: usize) {
         let id = self.id;
         sta::run(move |owner| {
             let session = SESSIONS.with_borrow_mut(|sessions| sessions.remove(&id));
@@ -107,7 +107,7 @@ impl Menu {
                 if let Err(error) = session.invoke(owner, command, POINT { x, y }) {
                     diag::log(&format!("error: Windows menu command: {error}"));
                     let _ = unsafe { PostMessageW(Some(HWND(origin as *mut _)),
-                        super::WM_INVOKE_FAILED, WPARAM(number as usize), LPARAM(0)) };
+                        super::WM_INVOKE_FAILED, WPARAM(pane), LPARAM(visit as isize)) };
                 }
                 extpin::pin_loaded();
             }

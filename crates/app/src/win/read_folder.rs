@@ -45,7 +45,7 @@ impl ReadError {
     }
 }
 
-pub fn start(hwnd: HWND, folder: PathBuf, ticket: ReadTicket) -> std::io::Result<Receiver<ReadEvent>> {
+pub fn start(hwnd: HWND, pane: usize, folder: PathBuf, ticket: ReadTicket) -> std::io::Result<Receiver<ReadEvent>> {
     let (send, receive) = mpsc::sync_channel(2);
     let window = hwnd.0 as usize;
     thread::Builder::new().name("tana-list".into()).spawn(move || {
@@ -58,12 +58,12 @@ pub fn start(hwnd: HWND, folder: PathBuf, ticket: ReadTicket) -> std::io::Result
                         Some(HWND(window as *mut _)),
                         WM_FOLDER_READ,
                         WPARAM(ticket.number()),
-                        LPARAM(0),
+                        LPARAM(pane as isize),
                     )
                     .is_ok()
                 }
         };
-        let result = read(window, folder, &ticket, &send_event);
+        let result = read(window, pane, folder, &ticket, &send_event);
         send_event(ReadEvent::Finished { result, elapsed: started.elapsed() });
     })?;
     Ok(receive)
@@ -85,6 +85,7 @@ pub fn ready_box(folder: &Path) -> Result<Option<BoxDrive>, ReadError> {
 
 fn read(
     window: usize,
+    pane: usize,
     folder: PathBuf,
     ticket: &ReadTicket,
     send: &impl Fn(ReadEvent) -> bool,
@@ -110,7 +111,7 @@ fn read(
         }
     }
     if !network && !ticket.cancelled() {
-        if let Some(watch) = watch_folder::start(window, folder.clone(), ticket.clone()) {
+        if let Some(watch) = watch_folder::start(window, pane, folder.clone(), ticket.clone()) {
             if !send(ReadEvent::Watch(watch)) {
                 return Ok(0);
             }

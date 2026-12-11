@@ -131,6 +131,9 @@ impl Target {
         if !ScreenToClient(self.hwnd, &mut point).as_bool() {
             return None;
         }
+        if !window.has_visible_folder() {
+            return None;
+        }
         let layout = window.list_layout(self.hwnd);
         let view = window.view.borrow();
         let hit = layout.hit_row(point.x, point.y, view.scroll.top());

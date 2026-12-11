@@ -1,15 +1,14 @@
 //! ファイル操作の順番と, 裏から戻った結果の反映.
 
-use super::{clipboard, diag, fileops, Operations, Origin, Window, OPERATIONS, WINDOWS};
+use super::{clipboard, diag, fileops, Operations, Origin, Window, OPERATIONS};
 use fileops::{Action, ActionResult, Job, JobId, NameError};
 use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use crate::win::{pane_handles, window_of};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use tana_core::fileops::{recycle_selection, recycle_status, PathPair, UndoAction, UndoRecord, UndoUnavailable};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWLP_USERDATA};
 
 #[derive(Default)]
 pub(super) struct Actions {
@@ -21,6 +20,7 @@ enum Request {
     File(Change),
     Paste(clipboard::Files, PathBuf),
     Drop(Job),
+    Send(Job),
     Undo,
 }
 
@@ -45,6 +45,10 @@ impl Window {
                 operations.advance_actions();
             }
         });
+    }
+
+    pub unsafe fn queue_pane_transfer(&self, hwnd: HWND, job: Job) {
+        self.queue_file_action(hwnd, Request::Send(job));
     }
 
     pub unsafe fn rename_item(&self, hwnd: HWND, id: JobId, pair: PathPair) {
@@ -128,7 +132,12 @@ impl Operations {
                     self.drop_files(origin, job);
                     continue;
                 }
-                Request::Undo => match self.undo.pop() {
+                Request::Send(job) => {
+                    let action = if job.operation == tana_core::fileops::Operation::Copy { "copy" } else { "move" };
+                    self.start_transfer(origin, job, None, action);
+                    continue;
+                }
+                Request::Undo => match self.undo.pop_for(origin.pane) {
                     Ok(record) => Change::Undo(record),
                     Err(reason) => {
                         diag::log(match reason {
@@ -144,7 +153,7 @@ impl Operations {
                 Ok(result) => self.actions.running = Some(Running { origin, change, result }),
                 Err(error) => {
                     if let Change::Undo(record) = &change {
-                        self.undo.push(record.clone(), false);
+                        self.undo.push_for(Some(origin.pane), record.clone(), false);
                     }
                     change.failed(origin, error.to_string());
                 }
@@ -171,13 +180,13 @@ impl Operations {
                 let path = Path::new(&pair.destination);
                 let Some((folder, name)) = path.parent().zip(path.file_name()) else { return };
                 diag::log(&format!("rename: {} -> {}", Path::new(&pair.source).display(), name.to_string_lossy()));
-                if let Some(window) = origin.window() {
+                if let Some(window) = origin.current_view() {
                     window.finish_rename(origin.hwnd, id, false);
                     if window.view.borrow().folder() == folder {
                         window.show_changed_name(origin.hwnd, path, false);
                     }
                 }
-                self.undo.push(UndoRecord { operation_id: id as u64, action: UndoAction::Rename(pair) }, false);
+                self.undo.push_for(Some(origin.pane), UndoRecord { operation_id: id as u64, action: UndoAction::Rename(pair) }, false);
             }
             (Change::Rename(id, pair), ActionResult::Rename(Err(NameError::Exists))) => {
                 let name = Path::new(&pair.destination).file_name().unwrap_or(&pair.destination);
@@ -188,7 +197,7 @@ impl Operations {
             }
             (Change::NewFolder(folder), ActionResult::NewFolder(Ok(path))) => {
                 diag::log(&format!("newfolder: {}", path.display()));
-                if let Some(window) = origin.window().filter(|window| window.view.borrow().folder() == folder) {
+                if let Some(window) = origin.current_view().filter(|window| window.view.borrow().folder() == folder) {
                     window.show_changed_name(origin.hwnd, &path, true);
                 }
             }
@@ -202,13 +211,13 @@ impl Operations {
                 if result.moved.is_empty() {
                     return;
                 }
-                if let Some(window) = origin.window().filter(|window| window.view.borrow().folder() == folder) {
+                if let Some(window) = origin.current_view().filter(|window| window.view.borrow().folder() == folder) {
                     let removed = result.moved.iter().filter_map(|pair| Path::new(&pair.source).file_name()).collect();
                     let select = recycle_selection(&rows, &removed).map(OsString::from);
-                    window.view.borrow_mut().reread_select(origin.hwnd, select);
+                    window.view.borrow_mut().reread_select(origin.hwnd, origin.pane, select);
                     window.refresh_list(origin.hwnd);
                 }
-                self.undo.push(UndoRecord { operation_id: result.id as u64, action: UndoAction::Recycle(result.moved) }, false);
+                self.undo.push_for(Some(origin.pane), UndoRecord { operation_id: result.id as u64, action: UndoAction::Recycle(result.moved) }, false);
             }
             (Change::Undo(record), ActionResult::Undo(skipped)) => {
                 let verb = match &record.action {
@@ -228,7 +237,7 @@ impl Operations {
 
 unsafe fn rename_failed(origin: Origin, id: JobId, reason: String, exists: bool) {
     diag::log(&format!("rename: fail {reason}"));
-    if let Some(window) = origin.window() {
+    if let Some(window) = origin.current_view() {
         window.finish_rename(origin.hwnd, id, exists);
         let status = if exists { reason } else { format!("Can't rename: {reason}") };
         window.show_file_status(origin.hwnd, status);
@@ -254,15 +263,10 @@ unsafe fn refresh_undo_folders(action: &UndoAction) {
         UndoAction::Rename(pair) => add_parent(&pair.source),
         UndoAction::Recycle(entries) => entries.iter().for_each(|pair| add_parent(&pair.source)),
     }
-    for hwnd in WINDOWS.with_borrow(Clone::clone) {
-        let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Window;
-        if state.is_null() {
-            continue;
-        }
-        Rc::increment_strong_count(state);
-        let window = Rc::from_raw(state);
+    for hwnd in pane_handles() {
+        let Some(window) = window_of(hwnd) else { continue };
         if folders.contains(&tana_core::fileops::case_key(window.view.borrow().folder().as_os_str())) {
-            window.view.borrow_mut().reread(hwnd, false);
+            window.view.borrow_mut().reread(hwnd, window.pane_id, false);
             window.refresh_list(hwnd);
         }
     }

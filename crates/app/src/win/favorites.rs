@@ -3,7 +3,7 @@
 //! トレイの窓へのメッセージで受け取る. 人が直接直したときは, 一覧を出すときと書く前に更新日時を見て読み直す.
 //! 書くときは, 裏のスレッドが最後に読んだ設定にFavoritesだけを入れてファイル全体を書く(ほかの設定と知らないキーを残す).
 
-use super::{diag, WINDOWS};
+use super::{diag, pane_handles};
 use std::cell::RefCell;
 use std::fs;
 use std::io;
@@ -113,7 +113,7 @@ pub fn receive() {
 }
 
 fn broadcast() {
-    for hwnd in WINDOWS.with(|windows| windows.borrow().clone()) {
+    for hwnd in unsafe { pane_handles() } {
         unsafe { SendMessageW(hwnd, WM_FAVORITES_CHANGED, None, None) };
     }
 }

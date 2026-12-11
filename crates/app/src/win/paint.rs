@@ -2,7 +2,7 @@
 
 use super::folder_view::FolderView;
 use super::theme::pal;
-use super::{icons, read_folder, show_hidden};
+use super::{icons, read_folder, Window};
 use super::util::rgb;
 use std::path::PathBuf;
 use tana_core::listing::{SortColumn, SortOrder};
@@ -46,9 +46,9 @@ pub fn star_rect(left: i32, dpi: u32) -> RECT {
     RECT { left: left + scale(10, dpi), top: scale(7, dpi), right: left + scale(40, dpi), bottom: scale(37, dpi) }
 }
 
-pub fn path_rect(left: i32, width: i32, dpi: u32) -> RECT {
+pub fn path_rect(left: i32, width: i32, dpi: u32, star: bool) -> RECT {
     let margin = scale(10, dpi);
-    let start = star_rect(left, dpi).right + scale(6, dpi);
+    let start = if star { star_rect(left, dpi).right + scale(6, dpi) } else { left + margin };
     RECT {
         left: start,
         top: scale(6, dpi),
@@ -57,8 +57,8 @@ pub fn path_rect(left: i32, width: i32, dpi: u32) -> RECT {
     }
 }
 
-pub fn edit_rect(left: i32, width: i32, dpi: u32) -> RECT {
-    let frame = path_rect(left, width, dpi);
+pub fn edit_rect(left: i32, width: i32, dpi: u32, star: bool) -> RECT {
+    let frame = path_rect(left, width, dpi, star);
     let padding = scale(9, dpi);
     let left = frame.left + padding;
     RECT {
@@ -134,12 +134,12 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub fn new(client: RECT, dpi: u32, count: usize, filtering: bool, left: i32) -> Self {
+    pub fn new(client: RECT, dpi: u32, count: usize, filtering: bool, left: i32, status_bar: bool) -> Self {
         let s = |px| scale(px, dpi);
         let filter_height = if filtering { 32 } else { 0 };
         let header_top = s(40 + filter_height);
         let rows_top = s(64 + filter_height);
-        let status_top = (client.bottom - s(28)).max(0);
+        let status_top = (client.bottom - if status_bar { s(28) } else { 0 }).max(0);
         let row_height = s(28).max(1);
         let page = ((status_top - rows_top).max(0) / row_height).max(1) as usize;
         let scrollbar = count > page && status_top > rows_top;
@@ -150,8 +150,9 @@ impl Layout {
         };
         let list_right = (client.right - bar_width).max(left);
         let columns_right = (list_right - s(14)).max(left);
-        let date_right = (columns_right - s(80)).max(left);
-        let name_right = (date_right - s(150)).max(left);
+        let available = columns_right - left;
+        let date_right = columns_right - s(80).min(available / 5);
+        let name_right = date_right - s(150).min(available / 3);
         Self { left, header_top, rows_top, status_top, row_height, list_right, page, scrollbar,
             name_right, date_right, columns_right }
     }
@@ -209,7 +210,7 @@ impl Side {
     }
 }
 
-pub fn paint(hwnd: HWND, font: HFONT, dpi: u32, view: &FolderView, side: &Side) {
+pub fn paint(hwnd: HWND, pane: &Window) {
     unsafe {
         let mut ps = PAINTSTRUCT::default();
         let hdc = BeginPaint(hwnd, &mut ps);
@@ -218,10 +219,10 @@ pub fn paint(hwnd: HWND, font: HFONT, dpi: u32, view: &FolderView, side: &Side) 
             let buffer = CreateCompatibleDC(Some(hdc));
             let bitmap = CreateCompatibleBitmap(hdc, client.right, client.bottom);
             if buffer.is_invalid() || bitmap.is_invalid() {
-                draw(hdc, client, font, dpi, view, side);
+                draw(hdc, client, hwnd, pane);
             } else {
                 let old = SelectObject(buffer, bitmap.into());
-                draw(buffer, client, font, dpi, view, side);
+                draw(buffer, client, hwnd, pane);
                 let r = ps.rcPaint;
                 let _ = BitBlt(hdc, r.left, r.top, r.right - r.left, r.bottom - r.top,
                     Some(buffer), r.left, r.top, SRCCOPY);
@@ -234,25 +235,65 @@ pub fn paint(hwnd: HWND, font: HFONT, dpi: u32, view: &FolderView, side: &Side) 
     }
 }
 
-unsafe fn draw(hdc: HDC, client: RECT, font: HFONT, dpi: u32, view: &FolderView, side: &Side) {
+unsafe fn draw(hdc: HDC, window_client: RECT, hwnd: HWND, pane: &Window) {
+    let dpi = pane.dpi.get();
     let s = |px| scale(px, dpi);
     let colors = pal();
+    let client = pane.pane_client(hwnd);
+    let view = pane.view.borrow();
+    let side = pane.paint_side();
     let filtering = !view.navigation.filter().is_empty();
     let left = side.left(dpi);
-    let layout = Layout::new(client, dpi, view.rows.len(), filtering, left);
-    let old_font = SelectObject(hdc, font.into());
+    let is_right = pane.is_right();
+    let layout = Layout::new(client, dpi, view.rows.len(), filtering, left, !is_right);
+    let old_font = SelectObject(hdc, pane.font.get().into());
     SetBkMode(hdc, TRANSPARENT);
-    fill(hdc, &client, colors.bg);
+    fill(hdc, &window_client, colors.bg);
     if let Some(column) = &side.column {
         draw_column(hdc, column, dpi, layout.status_top);
     }
-    draw_star(hdc, star_rect(left, dpi), dpi, side.star_on);
-    draw_field_frame(hdc, path_rect(left, client.right, dpi), dpi, colors.border);
+    if !is_right {
+        draw_star(hdc, star_rect(left, dpi), dpi, side.star_on);
+    }
+    if !pane.pocket.get() {
+        let border = if !is_right && pane.right_handle().is_invalid() {
+            colors.border
+        } else if is_right == pane.right_is_active() {
+            if super::theme::is_dark() { colors.text_tertiary } else { 0xB8B4AA }
+        } else {
+            colors.border_faint
+        };
+        draw_field_frame(hdc, path_rect(left, client.right, dpi, !is_right), dpi, border);
+    }
+    if !pane.has_visible_folder() {
+        pane.draw_right_content(hwnd, hdc);
+    } else {
+        draw_listing(hdc, client, dpi, &view, &layout, pane.show_hidden.get());
+    }
+
+    if !is_right {
+        pane.draw_split(hdc, window_client);
+        let status = RECT { top: layout.status_top, ..window_client };
+        fill(hdc, &status, colors.bg_subtle);
+        let rule = RECT { bottom: (layout.status_top + s(1).max(1)).min(client.bottom), ..status };
+        fill(hdc, &rule, colors.border_faint);
+        draw_text(hdc, &pane.status_line(), colors.text_tertiary,
+            RECT { left: s(14), right: window_client.right - s(14), ..status },
+            if pane.right_handle().is_invalid() { DT_LEFT | DT_END_ELLIPSIS } else { DT_LEFT });
+    }
+    SelectObject(hdc, old_font);
+}
+
+unsafe fn draw_listing(hdc: HDC, client: RECT, dpi: u32, view: &FolderView, layout: &Layout, show_hidden: bool) {
+    let s = |px| scale(px, dpi);
+    let colors = pal();
+    let left = layout.left;
+    let filtering = !view.navigation.filter().is_empty();
     if filtering {
         let frame = filter_rect(left, client.right, dpi);
         draw_field_frame(hdc, frame, dpi, colors.accent);
         let edit = filter_edit_rect(left, client.right, dpi);
-        let hint = format!("{} of {} · Esc clears", view.rows.len(), view.filter_total(show_hidden()));
+        let hint = format!("{} of {} · Esc clears", view.rows.len(), view.filter_total(show_hidden));
         draw_text(hdc, &hint, colors.text_tertiary,
             RECT { left: edit.right + s(4), right: frame.right - s(9), ..frame },
             DT_RIGHT | DT_END_ELLIPSIS);
@@ -285,17 +326,10 @@ unsafe fn draw(hdc: HDC, client: RECT, font: HFONT, dpi: u32, view: &FolderView,
     if layout.status_top > layout.rows_top {
         let saved = SaveDC(hdc);
         IntersectClipRect(hdc, left, layout.rows_top, layout.list_right, layout.status_top);
-        draw_rows(hdc, &layout, dpi, view);
+        draw_rows(hdc, layout, dpi, view);
         let _ = RestoreDC(hdc, saved);
     }
 
-    let status = RECT { top: layout.status_top, ..client };
-    fill(hdc, &status, colors.bg_subtle);
-    let rule = RECT { bottom: (layout.status_top + line).min(client.bottom), ..status };
-    fill(hdc, &rule, colors.border_faint);
-    draw_text(hdc, &view.status(), colors.text_tertiary,
-        RECT { left: s(14), right: client.right - s(14), ..status }, DT_LEFT | DT_END_ELLIPSIS);
-    SelectObject(hdc, old_font);
 }
 
 pub fn completion_row_height(dpi: u32) -> i32 {
@@ -344,7 +378,7 @@ pub fn small_font(dpi: u32) -> HFONT {
 }
 
 /// Favoritesの見出し(`Favorites`と`Alt+↑/↓ to reorder`)を小さい字で描く.
-unsafe fn draw_small(hdc: HDC, dpi: u32, draw: impl FnOnce()) {
+pub(super) unsafe fn draw_small(hdc: HDC, dpi: u32, draw: impl FnOnce()) {
     let small = small_font(dpi);
     if small.is_invalid() {
         draw();
@@ -503,9 +537,15 @@ pub struct DropdownPaint<'a> {
 }
 
 pub unsafe fn dropdown(hdc: HDC, bounds: RECT, font: HFONT, dpi: u32, list: &DropdownPaint) {
+    favorite_rows(hdc, bounds, font, dpi, list, false);
+}
+
+pub(super) unsafe fn favorite_rows(hdc: HDC, bounds: RECT, font: HFONT, dpi: u32, list: &DropdownPaint, chooser: bool) {
     let s = |px| scale(px, dpi);
     let colors = pal();
-    fill(hdc, &bounds, colors.border);
+    if !chooser {
+        fill(hdc, &bounds, colors.border);
+    }
     let interior = RECT {
         left: bounds.left + 1, right: bounds.right - 1,
         top: bounds.top + 1, bottom: bounds.bottom - 1,
@@ -517,14 +557,20 @@ pub unsafe fn dropdown(hdc: HDC, bounds: RECT, font: HFONT, dpi: u32, list: &Dro
     draw_small(hdc, dpi, || {
         draw_text(hdc, "Favorites", colors.text_tertiary,
             RECT { left: head.left + s(14), right: head.right - s(14), ..head }, DT_LEFT);
-        draw_text(hdc, "Alt+↑/↓ to reorder", colors.text_tertiary,
-            RECT { left: head.left + s(90), right: head.right - s(14), ..head }, DT_RIGHT | DT_END_ELLIPSIS);
+        if !chooser {
+            draw_text(hdc, "Alt+↑/↓ to reorder", colors.text_tertiary,
+                RECT { left: head.left + s(90), right: head.right - s(14), ..head }, DT_RIGHT | DT_END_ELLIPSIS);
+        }
     });
     let rows_top = interior.top + dropdown_header_height(dpi);
     let height = dropdown_row_height(dpi);
+    if chooser {
+        fill(hdc, &RECT { top: rows_top - 1, bottom: rows_top, ..interior }, colors.border_faint);
+    }
     if list.rows.is_empty() {
         let row = RECT { top: rows_top, bottom: rows_top + height, ..interior };
-        draw_text(hdc, super::favorites_ui::EMPTY_MESSAGE, colors.text_tertiary,
+        let empty = if chooser { "No favorites yet. Type a path." } else { super::favorites_ui::EMPTY_MESSAGE };
+        draw_text(hdc, empty, colors.text_tertiary,
             RECT { left: row.left + s(14), right: row.right - s(14), ..row }, DT_LEFT | DT_END_ELLIPSIS);
     }
     for (offset, path) in list.rows.iter().enumerate().skip(list.top).take(list.visible) {
@@ -606,4 +652,73 @@ fn mix_color(base: u32, tint: u32, amount: f32) -> u32 {
         ((base + (tint - base) * amount).round() as u32) << shift
     };
     channel(16) | channel(8) | channel(0)
+}
+
+pub(super) unsafe fn draw_lane(hdc: HDC, lane: RECT, send: RECT, take: RECT, enabled: tana_core::panes::Arrows, dpi: u32) {
+    let colors = pal();
+    let s = |px| scale(px, dpi);
+    fill(hdc, &lane, colors.bg_subtle);
+    fill(hdc, &RECT { right: lane.left + 1, ..lane }, colors.border);
+    fill(hdc, &RECT { left: lane.right - 1, ..lane }, colors.border);
+    let saved = SaveDC(hdc);
+    IntersectClipRect(hdc, lane.left, lane.top, lane.right, lane.bottom);
+    let mut lf = LOGFONTW {
+        lfHeight: -s(20), lfCharSet: DEFAULT_CHARSET, lfQuality: CLEARTYPE_QUALITY,
+        ..Default::default()
+    };
+    let face = w!("Segoe UI");
+    lf.lfFaceName[..face.len()].copy_from_slice(face.as_wide());
+    let font = CreateFontIndirectW(&lf);
+    let old_font = SelectObject(hdc, font.into());
+    for (button, label, enabled) in [(send, "→", enabled.send), (take, "←", enabled.take)] {
+        let tint = |color| if enabled { color } else { mix_color(colors.bg_subtle, color, 0.35) };
+        rounded(hdc, button, s(24), tint(colors.bg), tint(colors.border));
+        draw_text(hdc, label, tint(colors.text_secondary), button, DT_CENTER);
+    }
+    SelectObject(hdc, old_font);
+    let _ = DeleteObject(font.into());
+    let _ = RestoreDC(hdc, saved);
+}
+
+pub(super) unsafe fn draw_tabs(hdc: HDC, [folder, pocket, close]: [RECT; 3], name: &str, in_pocket: bool, count: usize, dpi: u32) {
+    let colors = pal();
+    let s = |px| scale(px, dpi);
+    for (rect, text, active, badge) in [(folder, name, !in_pocket, 0), (pocket, "Pocket", in_pocket, count)] {
+        if rect.right <= rect.left || rect.bottom <= rect.top {
+            continue;
+        }
+        let (bg, border, fg) = if active {
+            (colors.bg, colors.border, colors.text)
+        } else {
+            (colors.bg_subtle, colors.border_faint, colors.text_secondary)
+        };
+        rounded(hdc, rect, s(14), bg, border);
+        draw_small(hdc, dpi, || {
+            let mut text_bounds = RECT { left: rect.left + s(8), right: rect.right - s(8), ..rect };
+            if badge > 0 {
+                let count = badge.to_string();
+                let width = (text_width(hdc, &count) + s(8)).max(s(16));
+                let height = s(16);
+                let top = rect.top + (rect.bottom - rect.top - height) / 2;
+                let badge = RECT { left: text_bounds.right - width, right: text_bounds.right, top, bottom: top + height };
+                if badge.left > text_bounds.left {
+                    rounded(hdc, badge, height, colors.accent, colors.accent);
+                    draw_text(hdc, &count, 0xFFFFFF, badge, DT_CENTER);
+                    text_bounds.right = badge.left - s(4);
+                }
+            }
+            draw_text(hdc, text, fg, text_bounds, DT_CENTER | DT_END_ELLIPSIS);
+        });
+    }
+    draw_text(hdc, "×", colors.text_tertiary, close, DT_CENTER);
+}
+
+unsafe fn rounded(hdc: HDC, rect: RECT, corner: i32, bg: u32, border: u32) {
+    let old_pen = SelectObject(hdc, GetStockObject(DC_PEN));
+    let old_brush = SelectObject(hdc, GetStockObject(DC_BRUSH));
+    SetDCPenColor(hdc, rgb(border));
+    SetDCBrushColor(hdc, rgb(bg));
+    let _ = RoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, corner, corner);
+    SelectObject(hdc, old_brush);
+    SelectObject(hdc, old_pen);
 }

@@ -145,7 +145,7 @@ impl Window {
             _ => Target::Multiple,
         };
         let cancelled = Arc::new(AtomicBool::new(false));
-        let reply = loader::load(hwnd, folder.clone(), paths.clone(), cancelled.clone());
+        let reply = loader::load(hwnd, self.pane_id, folder.clone(), paths.clone(), cancelled.clone());
         self.context_menu.replace(Some(Pending { folder, paths, target, reply, cancelled, released: None }));
     }
 
@@ -244,7 +244,7 @@ impl Window {
         } else if let Some(windows) = windows {
             if let Some(label) = windows.items.iter().find_map(|item| item.command_label(id)) {
                 loader::log(format!("menu: pick {label}"));
-                windows.invoke(id, point.x, point.y, hwnd.0 as usize, self.number);
+                windows.invoke(id, point.x, point.y, hwnd.0 as usize, self.pane_id, self.visit.get());
             }
         }
         Ok(())

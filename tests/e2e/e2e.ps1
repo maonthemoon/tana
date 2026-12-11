@@ -328,8 +328,8 @@ function New-ListingFixture([string]$Case) {
     return $folder
 }
 
-function Get-ListingView {
-    $views = [regex]::Matches((Get-CaseLog), ($timePattern + '(view: [^\r\n]*)\r?$'))
+function Get-ListingView([ValidateSet("left", "right")][string]$Pane = "left") {
+    $views = [regex]::Matches((Get-CaseLog), ($timePattern + "(view: $Pane [^\r\n]*)\r?$"))
     if ($views.Count -gt 0) { return $views[$views.Count - 1].Groups[1].Value }
     return ""
 }
@@ -350,7 +350,7 @@ Invoke-Case "4 一覧の並べ替えと隠しファイル" {
     Check "4 一覧の窓が前面にある" $focused
     if (-not $focused) { return }
 
-    $prefix = '^view: 1 ' + [regex]::Escape($folder)
+    $prefix = '^view: left 1 ' + [regex]::Escape($folder)
     $named = ' sort=name-asc top=0 sel= rows=a_folder\|b_folder\|memo\.txt\|report2\.txt\|report10\.txt$'
     $ready = Wait-Until { (Get-ListingView) -cmatch ($prefix + $named) } 10000
     Check "4 名前順でフォルダーが先に並び, 数字は数として比べ, 隠しファイルを出さない" $ready
@@ -381,7 +381,7 @@ Invoke-Case "5 フォルダーへ入る 上へ戻る 履歴を移動する" {
     Check "5 一覧の窓が前面にある" $focused
     if (-not $focused) { return }
 
-    $prefix = '^view: 1 ' + [regex]::Escape($folder)
+    $prefix = '^view: left 1 ' + [regex]::Escape($folder)
     $inside = $prefix + '\\a_folder sort=name-asc top=0 sel= rows=$'
     $parent = $prefix + ' sort=name-asc top=0 sel='
     [E2E]::Press(0x24) # Home
@@ -416,7 +416,7 @@ Invoke-Case "6 ファイルの引数から選択して既定のソフトで開�
     Check "6 一覧の窓が前面にある" $focused
     if (-not $focused) { return }
 
-    $prefix = '^view: 1 ' + [regex]::Escape($folder)
+    $prefix = '^view: left 1 ' + [regex]::Escape($folder)
     $selected = Wait-Until {
         (Get-ListingView) -cmatch ($prefix + ' sort=name-asc top=0 sel=memo\.txt rows=')
     } 10000
@@ -443,7 +443,7 @@ Invoke-Case "7 パス欄からフォルダーとファイルを開く" {
     [E2E]::Type($child)
     [E2E]::Press($VK.Enter)
     $entered = Wait-Until {
-        (Get-ListingView) -cmatch ('^view: 1 ' + [regex]::Escape($child) + ' sort=')
+        (Get-ListingView) -cmatch ('^view: left 1 ' + [regex]::Escape($child) + ' sort=')
     } 10000
     Check "7 Ctrl+Lでa_folderのパスを入力してEnterを押すと移動する" $entered
     if (-not $entered) { return }
@@ -453,7 +453,7 @@ Invoke-Case "7 パス欄からフォルダーとファイルを開く" {
     [E2E]::Press($VK.Enter)
     Check "7 memo.txtを入力すると一覧がそのフォルダーに移り, memo.txtを選ぶ" (
         Wait-Until {
-            (Get-ListingView) -cmatch ('^view: 1 ' + [regex]::Escape($folder) + ' sort=.* sel=memo\.txt rows=')
+            (Get-ListingView) -cmatch ('^view: left 1 ' + [regex]::Escape($folder) + ' sort=.* sel=memo\.txt rows=')
         } 10000
     )
     Check "7 メモ帳でmemo.txtが開く" (Wait-Until {
@@ -670,7 +670,7 @@ function Open-TransferFolder([string]$Folder, $Window) {
     } 5000)) { return $false }
     [E2E]::Type($Folder)
     [E2E]::Press($VK.Enter)
-    $pattern = '^view: 1 ' + [regex]::Escape($Folder) + ' sort='
+    $pattern = '^view: left 1 ' + [regex]::Escape($Folder) + ' sort='
     Wait-Until {
         (Get-ListingView) -cmatch $pattern -and [TanaE2E]::FocusedControl($Window.Handle) -eq $Window.Handle
     } 10000
@@ -1257,7 +1257,7 @@ Invoke-Case "21 元に戻す" {
 } $reset
 
 function Get-DragRows([string]$Folder) {
-    $pattern = $timePattern + 'view: \d+ ' + [regex]::Escape($Folder) + ' sort=[^\r\n]* rows=([^\r\n]*)\r?$'
+    $pattern = $timePattern + 'view: left \d+ ' + [regex]::Escape($Folder) + ' sort=[^\r\n]* rows=([^\r\n]*)\r?$'
     $views = [regex]::Matches((Get-CaseLog), $pattern)
     if ($views.Count -gt 0) { return $views[$views.Count - 1].Groups[1].Value }
     return ""
@@ -1481,7 +1481,7 @@ Invoke-Case "25 Favorites" {
         $env:APPDATA = $appData
         $env:TANA_HOME_DIR = $testHome
         $env:TANA_E2E = "1"
-        $fav1View = '^view: 1 ' + [regex]::Escape($fav1) + ' sort='
+        $fav1View = '^view: left 1 ' + [regex]::Escape($fav1) + ' sort='
         Start-App -Exe $Exe -ArgumentList @('"{0}"' -f $fav1) -ReadyWhen {
             @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaWindow" }).Count -eq 1 -and (Get-ListingView) -cmatch $fav1View
         } | Out-Null
@@ -1536,7 +1536,7 @@ Invoke-Case "25 Favorites" {
     [E2E]::Press($VK.Enter)
     $opened = Wait-Until {
         (Get-LogFrom $offset) -cmatch ($timePattern + 'fav: open ' + [regex]::Escape($fav2) + '\r?$') -and
-        (Get-ListingView) -cmatch ('^view: 1 ' + [regex]::Escape($fav2) + ' sort=')
+        (Get-ListingView) -cmatch ('^view: left 1 ' + [regex]::Escape($fav2) + ' sort=')
     }
     Check "25 ↓とEnterでfav2へ移る" $opened
     if (-not $opened) { return }
@@ -1609,6 +1609,158 @@ Invoke-Case "25 Favorites" {
     Check "25 引数なしで開いた2つ目の窓は左にFavoritesの欄を出す" $column
     Check "25 2つ目のプロセスは受け渡して正常に終わる" (Wait-Until { $second.HasExited -and $second.ExitCode -eq 0 } 5000)
     if ($column) { Save-Screen "25_favorites_column" | Out-Null }
+} $reset
+
+Invoke-Case "26 右の窓" {
+    $fixture = Join-Path $env:TEMP "tana-e2e\panes-$PID"
+    $left = Join-Path $fixture "left"
+    $right = Join-Path $fixture "right"
+    $right2 = Join-Path $fixture "right2"
+    $appData = Join-Path $fixture "appdata"
+    $configDir = Join-Path $appData "Tana"
+    New-Item -ItemType Directory -Force -Path @($left, $right, $right2, $configDir) -ErrorAction Stop | Out-Null
+    foreach ($name in @("a.txt", "b.txt", "c.txt")) {
+        [IO.File]::WriteAllText((Join-Path $left $name), $name)
+    }
+    $config = @"
+[favorites]
+folders = ['$right', '$right2']
+"@
+    [IO.File]::WriteAllText((Join-Path $configDir "config.toml"), $config)
+    $previousAppData = $env:APPDATA
+    try {
+        $env:APPDATA = $appData
+        $env:TANA_E2E = "1"
+        $leftView = '^view: left 1 ' + [regex]::Escape($left) + ' sort=.* rows=a\.txt\|b\.txt\|c\.txt$'
+        Start-App -Exe $Exe -ArgumentList @('"{0}"' -f $left) -ReadyWhen {
+            @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaWindow" }).Count -eq 1 -and
+            (Get-ListingView) -cmatch $leftView
+        } | Out-Null
+    } finally {
+        $env:APPDATA = $previousAppData
+    }
+    $window = @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaWindow" })[0]
+    $ready = Focus-TanaWindow $window
+    Check "26 leftの窓が前面にある" $ready
+    if (-not $ready) { return }
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Tab)
+    $buttonPattern = $timePattern + 'pane: buttons send=-?\d+,-?\d+,-?\d+,-?\d+ take=(-?\d+),(-?\d+),(-?\d+),(-?\d+)\r?$'
+    $openPattern = $timePattern + 'pane: open right\r?$'
+    $favsPattern = $timePattern + 'favs: show right right\|right2\r?$'
+    $shown = Wait-Until {
+        $lines = Get-LogFrom $offset
+        $lines -cmatch $openPattern -and $lines -cmatch $favsPattern -and $lines -cmatch $buttonPattern
+    }
+    Check "26 Tabで右の窓とFavoritesを出し, 矢印の座標を記録する" $shown
+    if (-not $shown) { return }
+    Save-Screen "26_right_favorites" | Out-Null
+    $take = [regex]::Match((Get-LogFrom $offset), $buttonPattern)
+    $buttonPresent = $take.Success -and
+        [int]$take.Groups[1].Value -lt [int]$take.Groups[3].Value -and
+        [int]$take.Groups[2].Value -lt [int]$take.Groups[4].Value
+    Check "26 ←の座標からボタンの中央を取れる" $buttonPresent
+    if (-not $buttonPresent) { return }
+    $takeX = [int](([int]$take.Groups[1].Value + [int]$take.Groups[3].Value) / 2)
+    $takeY = [int](([int]$take.Groups[2].Value + [int]$take.Groups[4].Value) / 2)
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Enter)
+    $opened = Wait-Until {
+        (Get-LogFrom $offset) -cmatch ($timePattern + 'pane: right ' + [regex]::Escape($right) + '\r?$')
+    }
+    Check "26 Enterで右の窓にrightを開く" $opened
+    if (-not $opened) { return }
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Tab)
+    $focused = Wait-Until { (Get-LogFrom $offset) -cmatch ($timePattern + 'pane: focus left\r?$') }
+    Check "26 Tabで左の一覧へ移る" $focused
+    if (-not $focused) { return }
+
+    [E2E]::Press(0x24) # Home
+    $selected = Wait-Until { (Get-ListingView) -cmatch ' sel=a\.txt rows=' }
+    Check "26 左の一覧でa.txtを選ぶ" $selected
+    if (-not $selected) { return }
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Right, $VK.Ctrl)
+    $leftA = Join-Path $left "a.txt"
+    $rightA = Join-Path $right "a.txt"
+    $copied = Wait-Until {
+        $lines = Get-LogFrom $offset
+        $lines -cmatch ($timePattern + 'pane: send right 1 copy\r?$') -and
+        $lines -cmatch ($timePattern + 'op: done \d+ copy ok=1 replaced=0 skipped=0 failed=0 canceled=0\r?$') -and
+        (Test-Path -LiteralPath $rightA -PathType Leaf) -and (Test-Path -LiteralPath $leftA -PathType Leaf)
+    }
+    Check "26 Ctrl+→でrightにa.txtをコピーし, leftにも残す" $copied
+    if (-not $copied) { return }
+
+    [E2E]::Press(0x24) # Home
+    [E2E]::Press($VK.Down)
+    $selected = Wait-Until { (Get-ListingView) -cmatch ' sel=b\.txt rows=' }
+    Check "26 左の一覧でb.txtを選ぶ" $selected
+    if (-not $selected) { return }
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Right, $VK.Ctrl, $VK.Shift)
+    $moved = Wait-Until {
+        (Get-LogFrom $offset) -cmatch ($timePattern + 'pane: send right 1 move\r?$') -and
+        (Test-Path -LiteralPath (Join-Path $right "b.txt") -PathType Leaf) -and
+        -not (Test-Path -LiteralPath (Join-Path $left "b.txt"))
+    }
+    Check "26 Ctrl+Shift+→でb.txtをrightへ移す" $moved
+    if (-not $moved) { return }
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Tab)
+    $focused = Wait-Until {
+        (Get-LogFrom $offset) -cmatch ($timePattern + 'pane: focus right\r?$') -and
+        (Get-ListingView right) -cmatch ' rows=a\.txt\|b\.txt$'
+    }
+    Check "26 Tabで右の一覧へ移り, コピーと移動の結果が一覧に出る" $focused
+    if (-not $focused) { return }
+
+    [E2E]::Press(0x24) # Home
+    $selected = Wait-Until { (Get-ListingView right) -cmatch ' sel=a\.txt rows=' }
+    Check "26 右の一覧でa.txtを選ぶ" $selected
+    if (-not $selected) { return }
+    $rightListHandle = [TanaE2E]::FocusedControl($window.Handle)
+    $offset = Get-LogEnd
+    [E2E]::Click($takeX, $takeY, $false)
+    $conflictPattern = $timePattern + 'dialog: conflict (\d+) 1\r?$'
+    $dialog = Wait-Until {
+        $lines = Get-LogFrom $offset
+        $lines -cmatch ($timePattern + 'pane: send left 1 copy\r?$') -and
+        $lines -cmatch $conflictPattern -and
+        @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaConflict" -and $_.Foreground }).Count -eq 1
+    }
+    Check "26 ←をクリックするとa.txtの同名確認が前面に出る" $dialog
+    if (-not $dialog) { return }
+    $id = [regex]::Match((Get-LogFrom $offset), $conflictPattern).Groups[1].Value
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Esc)
+    $canceled = Wait-Until {
+        (Get-LogFrom $offset) -cmatch ($timePattern + "op: resolve $id cancel\r?$") -and
+        @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaConflict" }).Count -eq 0 -and
+        @(Get-AppWindows | Where-Object { $_.Handle -eq $window.Handle -and $_.Foreground }).Count -eq 1 -and
+        [TanaE2E]::FocusedControl($window.Handle) -eq $rightListHandle
+    }
+    Check "26 Escで取り込みを取りやめる" $canceled
+    if (-not $canceled) { return }
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Esc)
+    $closed = Wait-Until { (Get-LogFrom $offset) -cmatch ($timePattern + 'pane: close right\r?$') }
+    Check "26 右の一覧でEscを押すと右の窓が閉じる" $closed
+    if (-not $closed) { return }
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Tab)
+    Check "26 開き直した右の窓はFavoritesから始まる" (Wait-Until {
+        $lines = Get-LogFrom $offset
+        $lines -cmatch $openPattern -and $lines -cmatch $favsPattern
+    })
 } $reset
 
 Complete-E2E -Logs @($log)

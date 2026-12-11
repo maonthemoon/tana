@@ -1,9 +1,8 @@
 //! 一覧の名前に重ねるWindows標準のEDIT.
 
-use super::{diag, fileops, folder_view::FolderView, ime_inline, paint, util, Window, WINDOWS};
+use super::{diag, fileops, folder_view::FolderView, ime_inline, paint, util, pane_from_control, Window};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use tana_core::fileops::{rename_selection, PathPair, RenameInput, RenameTrigger};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
@@ -35,16 +34,7 @@ pub unsafe fn handle_outside_click(msg: &MSG) -> bool {
     if focus == msg.hwnd || focus.is_invalid() {
         return false;
     }
-    let hwnd = GetAncestor(focus, GA_ROOT);
-    if !WINDOWS.with_borrow(|windows| windows.contains(&hwnd)) {
-        return false;
-    }
-    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Window;
-    if ptr.is_null() {
-        return false;
-    }
-    Rc::increment_strong_count(ptr);
-    let window = Rc::from_raw(ptr);
+    let Some((hwnd, window)) = pane_from_control(focus) else { return false };
     focus == window.rename_handle()
         && !window.rename_composing.get()
         && window.commit_outside_rename(hwnd)
@@ -90,8 +80,9 @@ impl Window {
         *self.rename_edit.borrow_mut() = Some(RenameEdit { handle: edit, source, pending: None });
         SendMessageW(edit, WM_SETFONT, Some(WPARAM(self.font.get().0 as usize)), None);
         self.refresh_list(hwnd);
-        if GetActiveWindow() == hwnd {
+        if GetActiveWindow() == self.root(hwnd) && self.is_right() == self.right_is_active() {
             let _ = SetFocus(Some(edit));
+            self.activate_pane(hwnd);
         }
         SendMessageW(edit, EM_SETSEL, Some(WPARAM(range.start)), Some(LPARAM(range.end as isize)));
     }
@@ -101,7 +92,7 @@ impl Window {
         let cleared = {
             let mut view = self.view.borrow_mut();
             let cleared = view.clear_filter_if_excluding(name);
-            view.reread_select(hwnd, Some(name.to_os_string()));
+            view.reread_select(hwnd, self.pane_id, Some(name.to_os_string()));
             cleared
         };
         if cleared {
@@ -170,7 +161,7 @@ impl Window {
         };
         if keep_edit {
             SendMessageW(handle, EM_SETREADONLY, Some(WPARAM(0)), None);
-            if GetActiveWindow() == hwnd {
+            if GetActiveWindow() == self.root(hwnd) && self.is_right() == self.right_is_active() {
                 let _ = SetFocus(Some(handle));
             }
         } else {

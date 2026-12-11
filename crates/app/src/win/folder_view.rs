@@ -52,6 +52,10 @@ pub struct FolderView {
 }
 
 impl FolderView {
+    pub fn is_watching(&self) -> bool {
+        self.watch.is_some()
+    }
+
     pub fn new(folder: &Path, select: Option<OsString>) -> Self {
         Self {
             navigation: Navigation::with_path(folder.as_os_str()),
@@ -91,7 +95,7 @@ impl FolderView {
         wide_os(self.folder().file_name().unwrap_or(self.folder().as_os_str()))
     }
 
-    pub fn restart(&mut self, hwnd: HWND, select: Option<OsString>) {
+    pub fn restart(&mut self, hwnd: HWND, pane: usize, select: Option<OsString>) {
         self.rows.clear();
         self.selection = Selection::default();
         self.scroll = ScrollPosition::default();
@@ -105,19 +109,19 @@ impl FolderView {
         self.pending_selection = select;
         self.revealed = None;
         self.unfiltered_count.set(None);
-        self.start(hwnd);
+        self.start(hwnd, pane);
     }
 
-    pub fn reread(&mut self, hwnd: HWND, highlight: bool) {
+    pub fn reread(&mut self, hwnd: HWND, pane: usize, highlight: bool) {
         self.replacement = (highlight || !self.listing.is_empty()).then(Listing::default);
         self.highlight_reread = highlight;
         self.address_error = None;
-        self.start(hwnd);
+        self.start(hwnd, pane);
     }
 
-    pub fn reread_select(&mut self, hwnd: HWND, name: Option<OsString>) {
+    pub fn reread_select(&mut self, hwnd: HWND, pane: usize, name: Option<OsString>) {
         self.pending_selection = name;
-        self.reread(hwnd, false);
+        self.reread(hwnd, pane, false);
     }
 
     pub fn clear_filter_if_excluding(&mut self, name: &OsStr) -> bool {
@@ -132,7 +136,7 @@ impl FolderView {
         self.events.is_some()
     }
 
-    pub fn start(&mut self, hwnd: HWND) {
+    pub fn start(&mut self, hwnd: HWND, pane: usize) {
         let ticket = self.read.begin();
         self.events = None;
         self.watch = None;
@@ -141,7 +145,7 @@ impl FolderView {
         self.loading = false;
         self.error = None;
         self.stop_timer(hwnd);
-        match read_folder::start(hwnd, self.folder().to_path_buf(), ticket) {
+        match read_folder::start(hwnd, pane, self.folder().to_path_buf(), ticket) {
             Ok(events) => {
                 self.events = Some(events);
                 unsafe { SetTimer(Some(hwnd), LOADING_TIMER, LOADING_DELAY.as_millis() as u32, None) };
@@ -187,7 +191,7 @@ impl FolderView {
         let _ = unsafe { KillTimer(Some(hwnd), READ_TIMER) };
     }
 
-    pub fn receive(&mut self, hwnd: HWND, number: u32, show_hidden: bool, page: usize) -> bool {
+    pub fn receive(&mut self, hwnd: HWND, pane: usize, number: u32, show_hidden: bool, page: usize) -> bool {
         let Some(events) = &self.events else {
             self.stop_read_timer(hwnd);
             return false;
@@ -269,7 +273,7 @@ impl FolderView {
                 }
             }
             self.pending_selection = None;
-            self.receive_watch(hwnd, number, show_hidden, page);
+            self.receive_watch(hwnd, pane, number, show_hidden, page);
         }
         true
     }
@@ -318,17 +322,18 @@ impl FolderView {
         &mut self,
         hwnd: HWND,
         generation: usize,
+        pane: usize,
         number: u32,
         show_hidden: bool,
         page: usize,
     ) -> bool {
         if self.watch.as_ref().is_some_and(|watch| watch.generation == generation) {
-            return self.receive_watch(hwnd, number, show_hidden, page);
+            return self.receive_watch(hwnd, pane, number, show_hidden, page);
         }
         false
     }
 
-    fn receive_watch(&mut self, hwnd: HWND, number: u32, show_hidden: bool, page: usize) -> bool {
+    fn receive_watch(&mut self, hwnd: HWND, pane: usize, number: u32, show_hidden: bool, page: usize) -> bool {
         if self.events.is_some() {
             return false;
         }
@@ -340,7 +345,7 @@ impl FolderView {
                         self.update_rows(show_hidden, page);
                     }
                     diag::log(&format!("watch: {number} reread"));
-                    self.reread(hwnd, true);
+                    self.reread(hwnd, pane, true);
                     return true;
                 }
                 Update::Applied(summary) if !summary.is_empty() => {
@@ -510,7 +515,7 @@ impl FolderView {
         }
     }
 
-    pub fn log_view(&mut self, number: u32) {
+    pub fn log_view(&mut self, number: u32, side: &str) {
         let sort = match self.sort {
             SortOrder::NameAscending => "name-asc",
             SortOrder::NameDescending => "name-desc",
@@ -528,7 +533,7 @@ impl FolderView {
                 .map(names).collect::<Vec<_>>().join("|")
         };
         let line = format!(
-            "view: {number} {} sort={sort} top={} sel={selected} rows={rows}",
+            "view: {side} {number} {} sort={sort} top={} sel={selected} rows={rows}",
             self.folder().display(), self.scroll.top()
         );
         if self.last_log.as_ref() != Some(&line) {

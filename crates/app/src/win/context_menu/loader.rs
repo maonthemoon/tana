@@ -34,6 +34,7 @@ struct Request {
 
 struct ReplyTo {
     hwnd: usize,
+    pane: usize,
     sender: Option<mpsc::Sender<Reply>>,
 }
 
@@ -48,14 +49,14 @@ impl ReplyTo {
 impl Drop for ReplyTo {
     fn drop(&mut self) {
         drop(self.sender.take());
-        let _ = unsafe { PostMessageW(Some(HWND(self.hwnd as *mut _)), WM_READY, WPARAM(0), LPARAM(0)) };
+        let _ = unsafe { PostMessageW(Some(HWND(self.hwnd as *mut _)), WM_READY, WPARAM(0), LPARAM(self.pane as isize)) };
     }
 }
 
-pub fn load(hwnd: HWND, folder: PathBuf, paths: Vec<PathBuf>, cancelled: Arc<AtomicBool>) -> mpsc::Receiver<Reply> {
+pub fn load(hwnd: HWND, pane: usize, folder: PathBuf, paths: Vec<PathBuf>, cancelled: Arc<AtomicBool>) -> mpsc::Receiver<Reply> {
     static WORKER: OnceLock<Option<mpsc::Sender<Request>>> = OnceLock::new();
     let (sender, receiver) = mpsc::channel();
-    let reply = ReplyTo { hwnd: hwnd.0 as usize, sender: Some(sender) };
+    let reply = ReplyTo { hwnd: hwnd.0 as usize, pane, sender: Some(sender) };
     if let Some(worker) = WORKER.get_or_init(start) {
         let _ = worker.send(Request { folder, paths, cancelled, reply });
     }
