@@ -1,4 +1,4 @@
-//! 起動引数から開くフォルダーを選ぶ.
+//! 起動引数から, 開くフォルダーと頼まれたこと(`--pocket`, `--settings`)を読む.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -42,6 +42,36 @@ pub fn target_from_args_with(
         ignored(arg);
     }
     target
+}
+
+/// 起動引数で頼まれたこと.
+#[derive(Debug, Eq, PartialEq)]
+pub enum Command {
+    /// 窓を開く(今までどおり. 開く先は`target_from_args`で決める).
+    Open,
+    /// `--pocket <パス>...`: ポケットに入れる. 窓は開かない(F18).
+    Pocket(Vec<PathBuf>),
+    /// `--settings`: 設定の画面を開く. 窓は開かない.
+    Settings,
+}
+
+/// `--pocket`の後の引数は, `-`で始まるものも含めて全部パスとして扱う.
+/// 相対パスは起動したフォルダー(`cwd`)から解く.
+pub fn command_from_args(args: &[OsString], cwd: &Path) -> Command {
+    for (index, arg) in args.iter().enumerate() {
+        if arg == "--pocket" {
+            let paths = args[index + 1..]
+                .iter()
+                .filter(|path| !path.is_empty())
+                .map(|path| normalize(&cwd.join(path)))
+                .collect();
+            return Command::Pocket(paths);
+        }
+        if arg == "--settings" {
+            return Command::Settings;
+        }
+    }
+    Command::Open
 }
 
 fn resolve(path: &Path) -> Option<LaunchTarget> {
@@ -127,6 +157,39 @@ mod tests {
             folder_from_args(&[OsString::from(".")], cwd, |_| unreachable!()),
             Some(cwd.to_path_buf())
         );
+    }
+
+    #[test]
+    fn pocket_takes_every_following_path() {
+        let cwd = Path::new("/launch/here");
+        let args = ["--pocket", "/data/q1.txt", "/data/q2.txt", "/data/sub"].map(OsString::from);
+        let expected = ["/data/q1.txt", "/data/q2.txt", "/data/sub"].map(PathBuf::from);
+        assert_eq!(command_from_args(&args, cwd), Command::Pocket(expected.into()));
+    }
+
+    #[test]
+    fn pocket_resolves_relative_paths_from_the_launch_directory() {
+        let cwd = Path::new("/launch/here");
+        let args = ["--pocket", "a.txt", "./sub/b.txt", "../c.txt"].map(OsString::from);
+        let expected = ["/launch/here/a.txt", "/launch/here/sub/b.txt", "/launch/c.txt"].map(PathBuf::from);
+        assert_eq!(command_from_args(&args, cwd), Command::Pocket(expected.into()));
+    }
+
+    #[test]
+    fn pocket_treats_names_starting_with_a_dash_as_paths() {
+        let cwd = Path::new("/launch/here");
+        let args = ["--pocket", "-notes.txt", "--settings", "--pocket"].map(OsString::from);
+        let expected = ["/launch/here/-notes.txt", "/launch/here/--settings", "/launch/here/--pocket"].map(PathBuf::from);
+        assert_eq!(command_from_args(&args, cwd), Command::Pocket(expected.into()));
+        assert_eq!(command_from_args(&[OsString::from("--pocket")], cwd), Command::Pocket(Vec::new()));
+    }
+
+    #[test]
+    fn settings_and_plain_launches() {
+        let cwd = Path::new(CRATE_DIR);
+        assert_eq!(command_from_args(&[OsString::from("--settings")], cwd), Command::Settings);
+        assert_eq!(command_from_args(&[], cwd), Command::Open);
+        assert_eq!(command_from_args(&[OsString::from("src"), OsString::from("--other")], cwd), Command::Open);
     }
 
     #[test]

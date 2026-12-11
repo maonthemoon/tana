@@ -2,13 +2,19 @@
 
 pub mod address;
 pub mod box_folder;
+pub mod config;
 pub mod context_menu;
+pub mod favorites;
 pub mod fileops;
+pub mod i18n;
 pub mod launch;
 pub mod listing;
+pub mod messages;
 pub mod navigation;
 pub mod network;
+pub mod panes;
 pub mod placement;
+pub mod pocket;
 
 #[cfg(test)]
 mod tests {

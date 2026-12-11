@@ -1,23 +1,7 @@
 //! 右クリックの設定と, メニューの項目を決める.
 
-use serde::Deserialize;
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    context_menu: ContextMenu,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ContextMenu {
-    windows: Vec<String>,
-}
-
-pub fn windows_items(text: Option<&str>) -> Result<Vec<String>, toml::de::Error> {
-    let config: Config = toml::from_str(text.unwrap_or_default())?;
-    Ok(config.context_menu.windows)
-}
+/// 設定ファイルの`[context_menu] windows`. 読み方は`config`にまとめてある.
+pub use crate::config::windows_items;
 
 /// アクセスキーと, タブで区切られたキーの表示と, 末尾の省略記号を外す.
 pub fn display_name(label: &str) -> String {
@@ -107,6 +91,12 @@ mod tests {
         for input in ["[context_menu\nwindows = []", "[context_menu]\nwindows = 'Edit'", "[context_menu]\nwindows = [1]"] {
             assert!(windows_items(Some(input)).is_err(), "{input}");
         }
+    }
+
+    #[test]
+    fn errors_in_other_tables_do_not_hide_the_allowlist() {
+        let input = "[general]\ntheme = 'blue'\n[box]\nfolder = []\n[context_menu]\nwindows = ['Edit']";
+        assert_eq!(windows_items(Some(input)).unwrap(), ["Edit"]);
     }
 
     #[test]

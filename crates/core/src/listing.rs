@@ -225,6 +225,11 @@ impl NameFilter {
         self.matches(&name, &name.to_lowercase())
     }
 
+    /// 一覧の名前以外(Favoritesの表示名とパスなど)に同じ照合を当てる.
+    pub fn matches_text(&self, text: &str) -> bool {
+        self.matches(text, &text.to_lowercase())
+    }
+
     fn matches(&self, name: &str, folded: &str) -> bool {
         folded.contains(&self.literal)
             || self
