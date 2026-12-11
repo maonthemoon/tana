@@ -25,6 +25,19 @@ public static class TanaE2E
     private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll")]
     private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")]
+    private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam,
+        IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        public uint Size, Flags;
+        public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public int CaretLeft, CaretTop, CaretRight, CaretBottom;
+    }
 
     public static bool CloseTray(uint expectedPid)
     {
@@ -32,6 +45,25 @@ public static class TanaE2E
         uint pid;
         return tray != IntPtr.Zero && GetWindowThreadProcessId(tray, out pid) != 0
             && pid == expectedPid && PostMessage(tray, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    public static IntPtr FocusedControl(IntPtr window)
+    {
+        uint pid;
+        uint thread = GetWindowThreadProcessId(window, out pid);
+        var info = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
+        return thread != 0 && GetGUIThreadInfo(thread, ref info) && info.Active == window
+            ? info.Focus : IntPtr.Zero;
+    }
+
+    public static bool AllTextSelected(IntPtr edit)
+    {
+        const uint getTextLength = 0x000E, getSelection = 0x00B0, abortIfHung = 0x0002;
+        UIntPtr length, selection;
+        return SendMessageTimeout(edit, getTextLength, IntPtr.Zero, IntPtr.Zero, abortIfHung, 50, out length) != IntPtr.Zero
+            && length != UIntPtr.Zero
+            && SendMessageTimeout(edit, getSelection, IntPtr.Zero, IntPtr.Zero, abortIfHung, 50, out selection) != IntPtr.Zero
+            && selection.ToUInt64() == (length.ToUInt64() << 16);
     }
 }
 "@
@@ -363,6 +395,131 @@ Invoke-Case "8 一覧をローマ字とファイル名で絞り込む" {
     Check "8 repでreport2.txtとreport10.txtだけを名前順に出す" (Wait-Until {
         (Get-ListingFilter) -ceq ('filter: 1 "rep" 2/{0}' -f $total) -and
         (Get-ListingView) -cmatch ' rows=report2\.txt\|report10\.txt$'
+    } 10000)
+} $reset
+
+function Write-FilesInOtherProcess([string]$Folder, [string]$Prefix, [int]$Count) {
+    $folderLiteral = $Folder.Replace("'", "''")
+    $prefixLiteral = $Prefix.Replace("'", "''")
+    $command = @"
+`$ErrorActionPreference = 'Stop'
+`$start = [Diagnostics.Stopwatch]::GetTimestamp()
+for (`$i = 0; `$i -lt $Count; `$i++) {
+    `$name = '{0}{1:D3}.txt' -f '$prefixLiteral', `$i
+    [IO.File]::Create([IO.Path]::Combine('$folderLiteral', `$name)).Dispose()
+}
+`$start
+"@
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    $started = & ([Environment]::ProcessPath) -NoProfile -NonInteractive -EncodedCommand $encoded
+    if ($LASTEXITCODE -ne 0) { throw "別のPowerShellでファイルを作れませんでした." }
+    return [long]$started
+}
+
+function Get-ElapsedMilliseconds([long]$Start) {
+    ([Diagnostics.Stopwatch]::GetTimestamp() - $Start) * 1000.0 / [Diagnostics.Stopwatch]::Frequency
+}
+
+Invoke-Case "9 ファイルが1つ増える" {
+    $folder = New-ListingFixture "9"
+    $focused = Start-ListingTana $folder
+    Check "9 一覧の窓が前面にある" $focused
+    if (-not $focused) { return }
+
+    $start = Write-FilesInOtherProcess $folder "added_" 1
+    Check "9 別のPowerShellで作ったファイルが2秒以内に一覧に入り, 監視のログが出る" (Wait-Until {
+        (Get-ListingView) -cmatch ' rows=(?:[^|]*\|)*added_000\.txt(?:\||$)' -and
+        (Get-CaseLog) -cmatch ($timePattern + 'watch: 1 \+1 -0 ~0\r?$') -and
+        (Get-ElapsedMilliseconds $start) -le 2000
+    } 2000)
+} $reset
+
+Invoke-Case "10 まとめて40件増えても選んだ行の高さを保つ" {
+    $folder = New-ListingFixture "10"
+    # 選んだ行の下にも行を置き, 末尾までスクロールしたときの上限に当たらないようにする.
+    foreach ($i in 0..31) {
+        [IO.File]::WriteAllText((Join-Path $folder ('zzz_{0:D3}.txt' -f $i)), '')
+    }
+    $focused = Start-ListingTana $folder "report2.txt"
+    Check "10 一覧の窓が前面にある" $focused
+    if (-not $focused) { return }
+
+    $selected = Wait-Until { (Get-ListingView) -cmatch ' top=0 sel=report2\.txt rows=' } 10000
+    Check "10 追加前にreport2.txtを選ぶ" $selected
+    if (-not $selected) { return }
+
+    Write-FilesInOtherProcess $folder "aaa_" 40 | Out-Null
+    $allAdded = Wait-Until {
+        (Get-CaseLog) -cmatch ($timePattern + 'status: 1 77 items · 1 selected\r?$')
+    } 10000
+    Check "10 aaa_000.txtからaaa_039.txtまで加わって帯が77 itemsになる" $allAdded
+    if (-not $allAdded) { return }
+    Check "10 report2.txtを選んだまま先頭行が40行進み, 選んだ行の高さを保つ" (Wait-Until {
+        (Get-ListingView) -cmatch ' top=40 sel=report2\.txt rows='
+    } 10000)
+} $reset
+
+Invoke-Case "11 一度に300件増えたら読み直す" {
+    $folder = New-ListingFixture "11"
+    $focused = Start-ListingTana $folder
+    Check "11 一覧の窓が前面にある" $focused
+    if (-not $focused) { return }
+
+    Write-FilesInOtherProcess $folder "many_" 300 | Out-Null
+    Check "11 watchのrereadが出て全305件が一覧に入る" (Wait-Until {
+        $caseLog = Get-CaseLog
+        $caseLog -cmatch ($timePattern + 'watch: 1 reread\r?$') -and
+        $caseLog -cmatch ($timePattern + 'status: 1 305 items\r?$')
+    } 10000)
+} $reset
+
+Invoke-Case "12 つながらない共有を開く間もパス欄へ移れる" {
+    $folder = New-ListingFixture "12"
+    $focused = Start-ListingTana $folder
+    Check "12 一覧の窓が前面にある" $focused
+    if (-not $focused) { return }
+
+    $window = @(Get-AppWindows)[0]
+    [E2E]::Press($VK.L, $VK.Ctrl)
+    $addressFocused = Wait-Until {
+        $control = [TanaE2E]::FocusedControl($window.Handle)
+        $control -ne [IntPtr]::Zero -and $control -ne $window.Handle -and
+        [TanaE2E]::AllTextSelected($control)
+    } 5000
+    Check "12 パス欄に入力できる" $addressFocused
+    if (-not $addressFocused) { return }
+    $edit = [TanaE2E]::FocusedControl($window.Handle)
+
+    [E2E]::Type('\\192.0.2.1\share')
+    $start = [Diagnostics.Stopwatch]::GetTimestamp()
+    [E2E]::Press($VK.Enter)
+    [E2E]::Press($VK.L, $VK.Ctrl)
+    Check "12 接続を待つ間もCtrl+Lでパス欄へ移って文字列を選べる" (Wait-Until {
+        [TanaE2E]::FocusedControl($window.Handle) -eq $edit -and
+        [TanaE2E]::AllTextSelected($edit) -and (Get-ElapsedMilliseconds $start) -lt 1000
+    } 1000)
+    Check "12 Enterから3秒以内に帯とログに接続できないことが出る" (Wait-Until {
+        $caseLog = Get-CaseLog
+        $caseLog -cmatch ($timePattern + "status: 1 Can't reach 192\.0\.2\.1\r?$") -and
+        $caseLog -cmatch ($timePattern + 'net: unreachable 192\.0\.2\.1\r?$') -and
+        (Get-ElapsedMilliseconds $start) -le 3000
+    } 3000)
+} $reset
+
+Invoke-Case "13 F5で一覧を読み直す" {
+    $folder = New-ListingFixture "13"
+    $focused = Start-ListingTana $folder
+    Check "13 一覧の窓が前面にある" $focused
+    if (-not $focused) { return }
+
+    $listPattern = $timePattern + 'list: 1 ' + [regex]::Escape($folder) + ' 6 items \d+ms\r?$'
+    $read = Wait-Until { [regex]::Matches((Get-CaseLog), $listPattern).Count -eq 1 } 10000
+    Check "13 初回の読み込みが終わる" $read
+    if (-not $read) { return }
+
+    [E2E]::Press($VK.F5)
+    Check "13 F5で同じフォルダーをもう一度読む" (Wait-Until {
+        [regex]::Matches((Get-CaseLog), $listPattern).Count -eq 2
     } 10000)
 } $reset
 

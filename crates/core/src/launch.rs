@@ -20,7 +20,16 @@ pub struct LaunchTarget {
 pub fn target_from_args(
     args: &[OsString],
     cwd: &Path,
+    ignored: impl FnMut(&OsStr),
+) -> Option<LaunchTarget> {
+    target_from_args_with(args, cwd, ignored, resolve)
+}
+
+pub fn target_from_args_with(
+    args: &[OsString],
+    cwd: &Path,
     mut ignored: impl FnMut(&OsStr),
+    mut resolve: impl FnMut(&Path) -> Option<LaunchTarget>,
 ) -> Option<LaunchTarget> {
     let mut target = None;
     for arg in args {

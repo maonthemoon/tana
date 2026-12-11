@@ -21,6 +21,25 @@ fn file(name: &str) -> Entry {
     entry(name, 0, 0, 0)
 }
 
+#[test]
+fn box_metadata_replaces_index_rows_and_updates_the_date_order() {
+    let mut list = Listing::default();
+    let mut rows = Vec::new();
+    let options = ViewOptions { sort: SortOrder::ModifiedDescending, show_hidden: false };
+    let filter = NameFilter::new("", None);
+    let from_index = |name: &str| Entry { modified: None, ..file(name) };
+    list.extend_view(&mut rows, vec![from_index("a.txt"), from_index("b.txt")], options, &filter);
+    list.extend_view(&mut rows, vec![entry("b.txt", 0x1000, 8192, 10)], options, &filter);
+
+    assert_eq!(names(&rows.iter().map(super::Row::entry).collect::<Vec<_>>()), ["b.txt", "a.txt"]);
+    assert_eq!(rows[0].entry().size, 8192);
+    assert!(rows[0].entry().attributes.online_only);
+    assert_eq!(rows[1].entry().modified, None);
+
+    list.extend_view(&mut rows, vec![entry("a.txt", 0x2, 4096, 20)], options, &filter);
+    assert_eq!(names(&rows.iter().map(super::Row::entry).collect::<Vec<_>>()), ["b.txt"]);
+}
+
 fn names<'a>(rows: &[&'a Entry]) -> Vec<&'a str> {
     rows.iter().map(|row| row.name.to_str().unwrap()).collect()
 }
@@ -304,6 +323,24 @@ fn combines_events_for_150_ms_from_the_first_notice() {
         added: vec!["c".into()], removed: 0, modified: 0,
     }));
     assert!(batcher.take_ready(at(301)).is_none());
+}
+
+#[test]
+fn event_arriving_at_deadline_keeps_the_expired_batch() {
+    let now = Instant::now();
+    let at = |ms| now + Duration::from_millis(ms);
+    let mut batcher = ChangeBatcher::default();
+    let mut list = Listing::default();
+    batcher.push(now, Change::Created(file("before")));
+    assert!(batcher.take_ready(at(149)).is_none());
+
+    let expired = batcher.push(at(150), Change::Created(file("at-deadline"))).unwrap();
+    assert_eq!(list.apply(expired), Update::Applied(AppliedChanges {
+        added: vec!["before".into()], removed: 0, modified: 0,
+    }));
+    assert_eq!(list.len(), 1);
+    assert!(list.contains(OsStr::new("before")));
+    assert!(!list.contains(OsStr::new("at-deadline")));
 }
 
 #[test]

@@ -274,6 +274,13 @@ impl Window {
         if alt {
             return false;
         }
+        if key == VK_F5 && !ctrl && !shift {
+            if msg.lParam.0 & (1 << 30) == 0 {
+                self.view.borrow_mut().reread(hwnd, false);
+                self.refresh_list(hwnd);
+            }
+            return true;
+        }
         if msg.hwnd == self.edit.get() {
             return match (key, ctrl, shift) {
                 (VK_RETURN, false, false) => {

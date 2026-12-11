@@ -17,24 +17,29 @@ pub enum Change {
 }
 
 #[derive(Debug)]
-pub enum PendingChanges {
-    Apply(Vec<Change>),
+pub enum PendingChanges<T = Change> {
+    Apply(Vec<T>),
     Reread,
 }
 
-#[derive(Default)]
-pub struct ChangeBatcher {
-    pending: Option<(Instant, PendingChanges)>,
+pub struct ChangeBatcher<T = Change> {
+    pending: Option<(Instant, PendingChanges<T>)>,
 }
 
-impl ChangeBatcher {
+impl<T> Default for ChangeBatcher<T> {
+    fn default() -> Self {
+        Self { pending: None }
+    }
+}
+
+impl<T> ChangeBatcher<T> {
     /// 次にまとめた知らせを取り出せる時刻.
     pub fn deadline(&self) -> Option<Instant> {
         self.pending.as_ref().map(|(deadline, _)| *deadline)
     }
 
     /// 先の150msが終わっていたら, その分を返して次の分を集め始める.
-    pub fn push(&mut self, now: Instant, change: Change) -> Option<PendingChanges> {
+    pub fn push(&mut self, now: Instant, change: T) -> Option<PendingChanges<T>> {
         let ready = self.take_ready(now);
         let (_, pending) = self
             .pending
@@ -49,7 +54,12 @@ impl ChangeBatcher {
         ready
     }
 
-    pub fn take_ready(&mut self, now: Instant) -> Option<PendingChanges> {
+    pub fn reread(&mut self, now: Instant) {
+        let deadline = self.deadline().unwrap_or(now + BATCH_WINDOW);
+        self.pending = Some((deadline, PendingChanges::Reread));
+    }
+
+    pub fn take_ready(&mut self, now: Instant) -> Option<PendingChanges<T>> {
         if now >= self.deadline()? {
             return self.pending.take().map(|(_, pending)| pending);
         }

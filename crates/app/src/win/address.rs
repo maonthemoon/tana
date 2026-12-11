@@ -1,6 +1,6 @@
 //! パス欄の操作と, 画面の処理から切り離した存在確認・補完.
 
-use super::{diag, full_path, open_file, paint, show_hidden, util, Window};
+use super::{diag, full_path, netprobe, open_file, paint, read_folder, show_hidden, util, within::within, Window};
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -24,9 +24,10 @@ pub struct Address {
     selected: usize,
 }
 
-enum Target {
+pub(super) enum Target {
     Folder(PathBuf),
     File(PathBuf),
+    Unavailable(String),
 }
 
 enum Reply {
@@ -53,8 +54,11 @@ impl Window {
     }
 
     unsafe fn write_address(&self, path: &Path) {
-        let text = util::wide_os(path.as_os_str());
         let edit = self.edit.get();
+        if util::edit_text(edit) == path.as_os_str() {
+            return;
+        }
+        let text = util::wide_os(path.as_os_str());
         self.writing_address.set(true);
         let _ = SetWindowTextW(edit, PCWSTR(text.as_ptr()));
         self.writing_address.set(false);
@@ -117,13 +121,15 @@ impl Window {
             return;
         }
         let folder = self.view.borrow().folder().to_path_buf();
-        self.start_address_work(hwnd, false, move |_| {
+        self.start_address_work(hwnd, false, move |ticket| {
             let candidates = candidate.into_iter().chain(paths.iter().map(|path| folder.join(path)));
             let result = candidates
+                .take_while(|_| !ticket.cancelled())
                 .filter_map(|path| full_path(&path).ok())
-                .find_map(check_target);
+                .find_map(|path| check_target(&path));
             Reply::Checked { path: paths.first().cloned().unwrap_or(input), result }
         });
+        let _ = SetFocus(Some(hwnd));
     }
 
     fn start_address_work(
@@ -177,13 +183,18 @@ impl Window {
                 self.apply_candidate(hwnd);
             }
             Reply::Completed(_) => {}
-            Reply::Checked { path, result: None } => self.show_not_found(hwnd, &path),
+            Reply::Checked { path, result: None } => {
+                self.show_not_found(hwnd, &path);
+                self.restore_failed_address_focus(hwnd);
+            }
             Reply::Checked { result: Some(target), .. } => {
-                if GetFocus() == self.edit.get() {
-                    let _ = SetFocus(Some(hwnd));
-                }
                 match target {
                     Target::Folder(path) => self.visit_address(hwnd, &path, None),
+                    Target::Unavailable(message) => {
+                        self.view.borrow_mut().address_error = Some(message);
+                        self.refresh_list(hwnd);
+                        self.restore_failed_address_focus(hwnd);
+                    }
                     Target::File(path) => {
                         if let (Some(folder), Some(name)) = (path.parent(), path.file_name()) {
                             self.visit_address(hwnd, folder, Some(name.to_os_string()));
@@ -195,9 +206,19 @@ impl Window {
         }
     }
 
+    unsafe fn restore_failed_address_focus(&self, hwnd: HWND) {
+        if GetFocus() == hwnd {
+            let edit = self.edit.get();
+            let _ = SetFocus(Some(edit));
+            let end = GetWindowTextLengthW(edit);
+            SendMessageW(edit, EM_SETSEL, Some(WPARAM(end as usize)), Some(LPARAM(end as isize)));
+            SendMessageW(edit, EM_SCROLLCARET, None, None);
+        }
+    }
+
     unsafe fn show_not_found(&self, hwnd: HWND, path: &str) {
         self.view.borrow_mut().address_error = Some(format!("Not found: {path}"));
-        let _ = InvalidateRect(Some(hwnd), None, false);
+        self.refresh_list(hwnd);
     }
 
     unsafe fn apply_candidate(&self, hwnd: HWND) {
@@ -235,14 +256,19 @@ impl Window {
     }
 }
 
-fn check_target(path: PathBuf) -> Option<Target> {
-    let meta = path.metadata().ok()?;
-    if meta.is_dir() {
-        Some(Target::Folder(path))
-    } else if meta.is_file() {
-        Some(Target::File(path))
-    } else {
-        None
+pub(super) fn check_target(path: &Path) -> Option<Target> {
+    if let Err(server) = netprobe::check(path) {
+        return Some(Target::Unavailable(format!("Can't reach {server}")));
+    }
+    if let Err(error) = read_folder::ready_box(path) {
+        return Some(Target::Unavailable(error.text()));
+    }
+    let probe = path.to_path_buf();
+    match within(read_folder::IO_TIMEOUT, move || probe.metadata().ok()) {
+        Some(Some(meta)) if meta.is_dir() => Some(Target::Folder(path.to_path_buf())),
+        Some(Some(meta)) if meta.is_file() => Some(Target::File(path.to_path_buf())),
+        Some(_) => None,
+        None => Some(Target::Folder(path.to_path_buf())),
     }
 }
 
@@ -250,10 +276,17 @@ fn check_target(path: PathBuf) -> Option<Target> {
 fn complete_dirs(folder: &Path, input: &str, include_hidden: bool, ticket: &ReadTicket) -> Vec<PathBuf> {
     let (dir, prefix) = completion_parts(input);
     let Ok(dir) = full_path(&folder.join(dir)) else { return Vec::new() };
-    let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
-    let entries = entries.take_while(|_| !ticket.cancelled()).flatten().filter_map(|entry| {
-        let meta = entry.metadata().ok()?;
-        Some((entry.file_name(), Attributes::from_windows_bits(meta.file_attributes())))
-    });
-    completion_names(prefix, include_hidden, entries).into_iter().map(|name| dir.join(name)).collect()
+    if netprobe::check(&dir).is_err() || read_folder::ready_box(&dir).is_err() {
+        return Vec::new();
+    }
+    let ticket = ticket.clone();
+    let prefix = prefix.to_owned();
+    within(read_folder::IO_TIMEOUT, move || {
+        let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
+        let entries = entries.take_while(|_| !ticket.cancelled()).flatten().filter_map(|entry| {
+            let meta = entry.metadata().ok()?;
+            Some((entry.file_name(), Attributes::from_windows_bits(meta.file_attributes())))
+        });
+        completion_names(&prefix, include_hidden, entries).into_iter().map(|name| dir.join(name)).collect()
+    }).unwrap_or_default()
 }

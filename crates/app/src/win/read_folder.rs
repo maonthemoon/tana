@@ -1,9 +1,10 @@
 //! フォルダーを別スレッドで読み, まとまりごとに窓へ知らせる. rustyfilesの listing.rs を流用.
 
+use super::{box_folder::BoxDrive, diag, netprobe, watch_folder, within::within};
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::{atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver}, Arc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tana_core::listing::{Attributes, Entry, LocalDateTime, ReadTicket};
@@ -17,12 +18,31 @@ use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificL
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 pub const WM_FOLDER_READ: u32 = WM_APP + 3;
+pub const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const BATCH_SIZE: usize = 512;
 const WINDOWS_EPOCH: u64 = 116_444_736_000_000_000;
 
 pub enum ReadEvent {
+    Watch(watch_folder::Watch),
+    Indexed(Vec<Entry>),
     Entries(Vec<Entry>),
-    Finished { result: Result<usize, Error>, elapsed: Duration },
+    Finished { result: Result<usize, ReadError>, elapsed: Duration },
+}
+
+pub enum ReadError {
+    Unavailable(String),
+    Timeout,
+    Windows(Error),
+}
+
+impl ReadError {
+    pub fn text(&self) -> String {
+        match self {
+            Self::Unavailable(message) => message.clone(),
+            Self::Timeout => "Folder read timed out".into(),
+            Self::Windows(error) => error_text(error),
+        }
+    }
 }
 
 pub fn start(hwnd: HWND, folder: PathBuf, ticket: ReadTicket) -> std::io::Result<Receiver<ReadEvent>> {
@@ -43,10 +63,96 @@ pub fn start(hwnd: HWND, folder: PathBuf, ticket: ReadTicket) -> std::io::Result
                     .is_ok()
                 }
         };
-        let result = list_dir(&folder, &ticket, |batch| send_event(ReadEvent::Entries(batch)));
+        let result = read(window, folder, &ticket, &send_event);
         send_event(ReadEvent::Finished { result, elapsed: started.elapsed() });
     })?;
     Ok(receive)
+}
+
+pub fn ready_box(folder: &Path) -> Result<Option<BoxDrive>, ReadError> {
+    let folder = folder.to_path_buf();
+    let Some(drive) = within(IO_TIMEOUT, move || BoxDrive::discover().filter(|drive| drive.contains(&folder)))
+        .ok_or(ReadError::Timeout)? else { return Ok(None) };
+    let online = within(IO_TIMEOUT, {
+        let drive = drive.clone();
+        move || drive.is_online()
+    });
+    if online != Some(true) {
+        return Err(ReadError::Unavailable("Box is offline".into()));
+    }
+    Ok(Some(drive))
+}
+
+fn read(
+    window: usize,
+    folder: PathBuf,
+    ticket: &ReadTicket,
+    send: &impl Fn(ReadEvent) -> bool,
+) -> Result<usize, ReadError> {
+    let network = netprobe::check(&folder)
+        .map_err(|server| ReadError::Unavailable(format!("Can't reach {server}")))?;
+    if ticket.cancelled() {
+        return Ok(0);
+    }
+    let drive = ready_box(&folder)?;
+    if let Some(drive) = drive.filter(|_| !ticket.cancelled()) {
+        let path = folder.clone();
+        match within(IO_TIMEOUT, move || drive.index_entries(&path)) {
+            Some(Ok(entries)) => {
+                for entries in entries.chunks(BATCH_SIZE) {
+                    if !send(ReadEvent::Indexed(entries.to_vec())) {
+                        return Ok(0);
+                    }
+                }
+            }
+            Some(Err(error)) => diag::log(&format!("error: Box index: {error}")),
+            None => diag::log("error: Box index timed out"),
+        }
+    }
+    if !network && !ticket.cancelled() {
+        if let Some(watch) = watch_folder::start(window, folder.clone(), ticket.clone()) {
+            if !send(ReadEvent::Watch(watch)) {
+                return Ok(0);
+            }
+        }
+    }
+    list_with_timeout(folder, ticket, |batch| send(ReadEvent::Entries(batch)))
+}
+
+fn list_with_timeout(
+    folder: PathBuf,
+    ticket: &ReadTicket,
+    mut on_batch: impl FnMut(Vec<Entry>) -> bool,
+) -> Result<usize, ReadError> {
+    if ticket.cancelled() {
+        return Ok(0);
+    }
+    // 列挙の最中にも結果を出す. 途中で応答が途絶えたら受信を閉じ, OSの呼び出しが戻り次第スレッドを終える.
+    let (send, receive) = mpsc::sync_channel(2);
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let worker_cancelled = cancelled.clone();
+    let worker_ticket = ticket.clone();
+    thread::Builder::new().name("tana-enumerate".into()).spawn(move || {
+        let result = list_dir(
+            &folder,
+            || worker_ticket.cancelled() || worker_cancelled.load(Ordering::Relaxed),
+            |batch| send.send(Ok(batch)).is_ok(),
+        );
+        let _ = send.send(Err(result));
+    }).map_err(|_| ReadError::Windows(Error::new(E_FAIL, "Cannot start reading folder")))?;
+    let result = loop {
+        match receive.recv_timeout(IO_TIMEOUT) {
+            Ok(Ok(batch)) => {
+                if !on_batch(batch) {
+                    break Ok(0);
+                }
+            }
+            Ok(Err(result)) => break result.map_err(ReadError::Windows),
+            Err(_) => break Err(ReadError::Timeout),
+        }
+    };
+    cancelled.store(true, Ordering::Relaxed);
+    result
 }
 
 struct FindHandle(HANDLE);
@@ -59,10 +165,10 @@ impl Drop for FindHandle {
 
 fn list_dir(
     dir: &Path,
-    ticket: &ReadTicket,
+    cancelled: impl Fn() -> bool,
     mut on_batch: impl FnMut(Vec<Entry>) -> bool,
 ) -> Result<usize, Error> {
-    if ticket.cancelled() {
+    if cancelled() {
         return Ok(0);
     }
     let search = search_pattern(dir);
@@ -85,7 +191,7 @@ fn list_dir(
     let mut total = 0;
     let mut batch = Vec::with_capacity(BATCH_SIZE);
     let result = loop {
-        if ticket.cancelled() {
+        if cancelled() {
             return Ok(total);
         }
         if let Some(entry) = to_entry(&data) {
@@ -111,29 +217,52 @@ fn list_dir(
     result
 }
 
-fn search_pattern(dir: &Path) -> Vec<u16> {
+pub fn long_path(dir: &Path) -> PathBuf {
     use std::path::{Component, Prefix};
-    let mut search = Vec::new();
+    let mut path = Vec::new();
     let skip = match dir.components().next() {
         Some(Component::Prefix(prefix)) => match prefix.kind() {
             Prefix::Disk(_) => {
-                search.extend(OsStr::new(r"\\?\").encode_wide());
+                path.extend(OsStr::new(r"\\?\").encode_wide());
                 0
             }
             Prefix::UNC(_, _) => {
-                search.extend(OsStr::new(r"\\?\UNC\").encode_wide());
+                path.extend(OsStr::new(r"\\?\UNC\").encode_wide());
                 2
             }
             _ => 0,
         },
         _ => 0,
     };
-    search.extend(dir.as_os_str().encode_wide().skip(skip));
+    path.extend(dir.as_os_str().encode_wide().skip(skip));
+    PathBuf::from(OsString::from_wide(&path))
+}
+
+fn search_pattern(dir: &Path) -> Vec<u16> {
+    let long = long_path(dir);
+    let mut search: Vec<_> = long.as_os_str().encode_wide().collect();
     if search.last() != Some(&(b'\\' as u16)) {
         search.push(b'\\' as u16);
     }
     search.extend([b'*' as u16, 0]);
     search
+}
+
+pub fn stat_entry(dir: &Path, name: &OsStr) -> Result<Option<Entry>, Error> {
+    let path = long_path(&dir.join(name));
+    let wide = super::util::wide_os(path.as_os_str());
+    let mut data = WIN32_FIND_DATAW::default();
+    match unsafe { FindFirstFileExW(
+        PCWSTR(wide.as_ptr()), FindExInfoBasic, std::ptr::from_mut(&mut data).cast(),
+        FindExSearchNameMatch, None, FIND_FIRST_EX_FLAGS(0),
+    ) } {
+        Ok(handle) => {
+            let _handle = FindHandle(handle);
+            Ok(to_entry(&data))
+        }
+        Err(error) if error.code() == ERROR_FILE_NOT_FOUND.to_hresult() => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn to_entry(data: &WIN32_FIND_DATAW) -> Option<Entry> {

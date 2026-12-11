@@ -1,9 +1,11 @@
 //! 棚(Tana)のWindowsに依存しない部分.
 
 pub mod address;
+pub mod box_folder;
 pub mod launch;
 pub mod listing;
 pub mod navigation;
+pub mod network;
 pub mod placement;
 
 #[cfg(test)]

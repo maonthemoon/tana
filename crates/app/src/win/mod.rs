@@ -1,6 +1,7 @@
 //! Win32の窓とメッセージの処理.
 
 mod address;
+mod box_folder;
 mod dark;
 mod diag;
 mod dict;
@@ -8,23 +9,27 @@ mod folder_view;
 mod handover;
 mod icons;
 mod list_input;
+mod netprobe;
 mod open_file;
 mod paint;
 mod read_folder;
 mod single_instance;
 mod theme;
 mod tray;
+mod ui_watch;
 mod util;
+mod watch_folder;
+mod within;
 
 use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::rc::Rc;
-use folder_view::{FolderView, LOADING_TIMER, READ_TIMER};
+use folder_view::{FolderView, HIGHLIGHT_TIMER, LOADING_TIMER, READ_TIMER};
 use list_input::WM_HIDDEN_CHANGED;
 use read_folder::WM_FOLDER_READ;
-use tana_core::launch::{target_from_args, LaunchTarget};
+use tana_core::launch::{target_from_args_with, LaunchTarget};
 use tana_core::placement::{initial_window_rect, Rect};
 use windows::core::{w, Error, PCWSTR, Result};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -114,6 +119,7 @@ pub fn run() {
 }
 
 unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Launch) -> Result<()> {
+    let target = launch_target(&launch)?;
     let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     let instance = HINSTANCE(GetModuleHandleW(None)?.0);
     if RegisterClassW(&WNDCLASSW {
@@ -133,7 +139,8 @@ unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Laun
     let tray = tray::Tray::new(instance, incoming)?;
     icons::initialize(tray.hwnd);
     handover::serve(primary, tray.hwnd, requests)?;
-    create_window(launch_target(&launch)?)?;
+    ui_watch::start();
+    create_window(target)?;
     dict::start(tray.hwnd);
     let result = message_loop();
     let windows = WINDOWS.with(|windows| windows.borrow().clone());
@@ -144,10 +151,19 @@ unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Laun
 }
 
 fn launch_target(launch: &handover::Launch) -> Result<LaunchTarget> {
-    if let Some(mut target) = target_from_args(&launch.args, &launch.cwd, |arg| {
+    if let Some(target) = target_from_args_with(&launch.args, &launch.cwd, |arg| {
         diag::log(&format!("args: ignored {}", arg.to_string_lossy()));
+    }, |path| {
+        let path = full_path(path).ok()?;
+        match address::check_target(&path)? {
+            address::Target::Folder(folder) => Some(LaunchTarget { folder, select: None }),
+            address::Target::File(path) => Some(LaunchTarget {
+                folder: path.parent()?.to_path_buf(),
+                select: Some(path.file_name()?.to_os_string()),
+            }),
+            address::Target::Unavailable(_) => None,
+        }
     }) {
-        target.folder = full_path(&target.folder)?;
         Ok(target)
     } else {
         Ok(LaunchTarget { folder: start_folder()?, select: None })
@@ -554,6 +570,18 @@ unsafe fn window_proc_inner(
         }
         WM_FOLDER_READ => {
             window.view.borrow_mut().schedule_read(hwnd, wp.0);
+            LRESULT(0)
+        }
+        watch_folder::WM_FOLDER_WATCH => {
+            let page = window.list_layout(hwnd).page;
+            if window.view.borrow_mut().watch_message(hwnd, wp.0, window.number, show_hidden(), page) {
+                window.refresh_list(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == HIGHLIGHT_TIMER => {
+            window.view.borrow_mut().highlight_tick(hwnd);
+            let _ = InvalidateRect(Some(hwnd), None, false);
             LRESULT(0)
         }
         WM_TIMER if wp.0 == READ_TIMER => {

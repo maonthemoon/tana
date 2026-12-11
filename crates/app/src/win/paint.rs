@@ -282,11 +282,15 @@ unsafe fn draw_rows(hdc: HDC, layout: &Layout, dpi: u32, view: &FolderView) {
         let entry = row.entry();
         let bottom = top + layout.row_height;
         let column = |left, right| RECT { left, top, right, bottom };
+        let highlight = view.highlight_amount(&entry.name);
         if view.selection.contains(&entry.name) {
             fill(hdc, &column(0, layout.list_right), colors.selected);
             fill(hdc, &RECT {
                 left: s(4), right: s(7), top: top + s(6), bottom: bottom - s(6),
             }, colors.accent);
+        } else if highlight > 0.0 {
+            let new_row = if super::theme::is_dark() { 0x704334 } else { 0xF6D9CC };
+            fill(hdc, &column(0, layout.list_right), mix_color(colors.bg, new_row, highlight));
         }
         let name_color = if entry.dimmed() { colors.text_tertiary } else { colors.text };
         let icon_size = s(20);
@@ -297,7 +301,18 @@ unsafe fn draw_rows(hdc: HDC, layout: &Layout, dpi: u32, view: &FolderView) {
             draw_text(hdc, &date.format(year), colors.text_tertiary,
                 column(layout.name_right, layout.date_right), DT_RIGHT);
         }
-        draw_text(hdc, &entry.size_text(), colors.text_tertiary,
-            column(layout.date_right, layout.columns_right), DT_RIGHT);
+        if view.has_metadata(&entry.name) {
+            draw_text(hdc, &entry.size_text(), colors.text_tertiary,
+                column(layout.date_right, layout.columns_right), DT_RIGHT);
+        }
     }
+}
+
+fn mix_color(base: u32, tint: u32, amount: f32) -> u32 {
+    let channel = |shift: u32| {
+        let base = ((base >> shift) & 0xff) as f32;
+        let tint = ((tint >> shift) & 0xff) as f32;
+        ((base + (tint - base) * amount).round() as u32) << shift
+    };
+    channel(16) | channel(8) | channel(0)
 }

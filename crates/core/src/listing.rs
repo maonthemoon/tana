@@ -293,6 +293,10 @@ impl Listing {
         self.entries.contains_key(name)
     }
 
+    pub fn names(&self) -> impl Iterator<Item = &OsStr> {
+        self.entries.keys().map(OsString::as_os_str)
+    }
+
     /// 引数の大文字小文字がディスク上の名前と違うときも, 実際の名前を返す.
     pub fn find_name(&self, name: &OsStr) -> Option<&Entry> {
         if let Some(row) = self.entries.get(name) {
@@ -327,29 +331,32 @@ impl Listing {
         options: ViewOptions,
         filter: &NameFilter,
     ) {
-        let mut added = Vec::new();
-        let mut replaced = false;
+        let mut changed = Vec::new();
+        let mut replaced = std::collections::HashSet::new();
         for entry in entries {
             let name = entry.name.clone();
             let row = Row::new(entry);
             if row.visible(options, filter) {
-                added.push(row.clone());
+                changed.push(row.clone());
             }
-            replaced |= self.entries.insert(name, row).is_some();
+            if let Some(previous) = self.entries.insert(name, row) {
+                replaced.insert(previous.entry().name.clone());
+            }
         }
-        if replaced {
-            *rows = self.view(options, filter);
+        if !replaced.is_empty() {
+            rows.retain(|row| !replaced.contains(&row.entry().name));
+            // 同じ項目がまとまりの中で更新されたら, 最後に受け取った行だけを足す.
+            changed.retain(|row| Arc::ptr_eq(&row.0, &self.entries[&row.entry().name].0));
+        }
+        if changed.is_empty() {
             return;
         }
-        if added.is_empty() {
-            return;
-        }
-        added.sort_unstable_by(|left, right| left.compare(right, options.sort));
-        let start = rows.partition_point(|row| row.compare(&added[0], options.sort).is_lt());
-        let end = rows.partition_point(|row| row.compare(added.last().unwrap(), options.sort).is_lt());
+        changed.sort_unstable_by(|left, right| left.compare(right, options.sort));
+        let start = rows.partition_point(|row| row.compare(&changed[0], options.sort).is_lt());
+        let end = rows.partition_point(|row| row.compare(changed.last().unwrap(), options.sort).is_lt());
         let mut existing = rows[start..end].iter().cloned().peekable();
-        let mut merged = Vec::with_capacity(end - start + added.len());
-        for row in added {
+        let mut merged = Vec::with_capacity(end - start + changed.len());
+        for row in changed {
             while existing.peek().is_some_and(|old| old.compare(&row, options.sort).is_lt()) {
                 merged.extend(existing.next());
             }
