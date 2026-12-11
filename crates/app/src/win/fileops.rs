@@ -6,6 +6,7 @@ pub(crate) mod recycle;
 
 use std::io;
 use std::path::PathBuf;
+use std::time::SystemTime;
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     mpsc, Arc,
@@ -39,11 +40,18 @@ pub struct RunningJob {
 
 pub enum Event {
     Conflict {
-        conflicts: Vec<Conflict>,
+        conflicts: Vec<ConflictFile>,
+        total: usize,
         answer: mpsc::Sender<ConflictAnswer>,
     },
     Progress(TransferProgress),
     Finished(Outcome),
+}
+
+pub struct ConflictFile {
+    pub conflict: Conflict,
+    pub source_modified: Option<SystemTime>,
+    pub destination_modified: Option<SystemTime>,
 }
 
 #[derive(Default)]

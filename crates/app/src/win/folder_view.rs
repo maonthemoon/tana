@@ -42,6 +42,7 @@ pub struct FolderView {
     read_scheduled: bool,
     error: Option<String>,
     pub address_error: Option<String>,
+    pub file_status: Option<(String, Instant)>,
     pending_selection: Option<OsString>,
     revealed: Option<OsString>,
     unfiltered_count: Cell<Option<usize>>,
@@ -72,6 +73,7 @@ impl FolderView {
             read_scheduled: false,
             error: None,
             address_error: None,
+            file_status: None,
             pending_selection: select,
             revealed: None,
             unfiltered_count: Cell::default(),
@@ -453,9 +455,20 @@ impl FolderView {
             .filter(selected).or_else(|| self.rows.iter().map(Row::entry).find(selected))
     }
 
+    pub fn expire_file_status(&mut self) -> bool {
+        if self.file_status.as_ref().is_some_and(|(_, until)| Instant::now() < *until) {
+            return false;
+        }
+        self.file_status = None;
+        true
+    }
+
     pub fn status(&self) -> String {
         if let Some(error) = &self.address_error {
             return error.clone();
+        }
+        if let Some((status, _)) = &self.file_status {
+            return status.clone();
         }
         if let Some(error) = &self.error {
             return error.clone();

@@ -1,6 +1,6 @@
 //! rustyfilesのfastcopy.rsを基に, 棚の事前確認と1回の回答で実行する.
 
-use super::{native, Event, Job, JobId, Outcome};
+use super::{native, ConflictFile, Event, Job, JobId, Outcome};
 use crate::win::diag;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -123,7 +123,7 @@ fn transfer(
                 }
             }
         });
-        if let Some(items) = resolve(id, plan, job.sources.len(), cancel, send) {
+        if let Some(items) = resolve(id, plan, job.sources.len(), counts.files, &scanned, cancel, send) {
             let execution_count = planned_count(&items, &scanned);
             progress.set_total(execution_count);
             let mut execution = Execution::new(id, job.operation, cancel, &progress, &scanned, outcome, items.len());
@@ -145,6 +145,8 @@ fn resolve(
     id: JobId,
     plan: TransferPlan,
     total: usize,
+    files: usize,
+    scanned: &HashMap<PathBuf, Scanned>,
     cancel: &AtomicBool,
     send: &impl Fn(Event) -> bool,
 ) -> Option<Vec<PlannedItem>> {
@@ -154,13 +156,21 @@ fn resolve(
     if plan.conflicts().is_empty() {
         return plan.resolve(ConflictAnswer::KeepBoth);
     }
-    let conflicts = plan.conflicts().iter().map(|item| tana_core::fileops::Conflict {
-        paths: item.paths.clone(),
-        keep_both_name: item.keep_both_name.clone(),
+    let conflicts = plan.conflicts().iter().take_while(|_| !canceled(cancel)).map(|item| ConflictFile {
+        conflict: tana_core::fileops::Conflict {
+            paths: item.paths.clone(),
+            keep_both_name: item.keep_both_name.clone(),
+        },
+        source_modified: scanned[Path::new(&item.paths.source)].metadata.modified().ok(),
+        destination_modified: fs::symlink_metadata(&item.paths.destination)
+            .and_then(|metadata| metadata.modified()).ok(),
     }).collect();
+    if canceled(cancel) {
+        return None;
+    }
     let (answer, receiver) = mpsc::channel();
     diag::log(&format!("op: conflict {id} {} of {total}", plan.conflicts().len()));
-    let choice = if send(Event::Conflict { conflicts, answer }) {
+    let choice = if send(Event::Conflict { conflicts, total: total.max(files), answer }) {
         loop {
             if canceled(cancel) {
                 break ConflictAnswer::Cancel;

@@ -120,12 +120,19 @@ pub fn receive() -> bool {
 }
 
 pub unsafe fn draw(hdc: HDC, entry: &Entry, x: i32, y: i32, size: i32) {
-    let kind = if entry.attributes.directory {
-        Kind::Folder
+    if entry.attributes.directory {
+        draw_kind(hdc, Kind::Folder, x, y, size);
     } else {
-        let extension = Path::new(&entry.name).extension().unwrap_or(OsStr::new(""));
-        Kind::Extension(extension.to_ascii_lowercase())
-    };
+        draw_file(hdc, &entry.name, x, y, size);
+    }
+}
+
+pub(super) unsafe fn draw_file(hdc: HDC, name: &OsStr, x: i32, y: i32, size: i32) {
+    let extension = Path::new(name).extension().unwrap_or(OsStr::new(""));
+    draw_kind(hdc, Kind::Extension(extension.to_ascii_lowercase()), x, y, size);
+}
+
+unsafe fn draw_kind(hdc: HDC, kind: Kind, x: i32, y: i32, size: i32) {
     ICONS.with_borrow_mut(|icons| {
         let Some(icons) = icons else { return };
         let icon = icons.cache.entry(kind.clone()).or_insert_with(|| {

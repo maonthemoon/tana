@@ -1,0 +1,381 @@
+//! クリップボードの結果と転送を, 一覧の窓を閉じたあともトレイの窓で受け取る.
+
+use super::clipboard::{self, Reply, Request};
+use super::fileops::{self, ConflictFile, Event, Job, JobId, Outcome, RunningJob};
+use super::operation_windows::{self, ConflictRow, TOAST_HEIGHT, TOAST_WIDTH};
+use super::{diag, read_folder, Window, WINDOWS};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{atomic::Ordering, mpsc::Sender};
+use std::time::{Duration, Instant};
+use tana_core::fileops::{
+    conflict_date, conflict_text, ClipboardCommand, ConflictAnswer, Operation, TransferChanges,
+    TransferProgress, UndoStack,
+};
+use tana_core::placement::scale;
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+pub const TIMER: usize = 1;
+const SHOW_DELAY: Duration = Duration::from_millis(500);
+const DISMISS_DELAY: Duration = Duration::from_secs(3);
+
+thread_local! {
+    static OPERATIONS: RefCell<Option<Operations>> = const { RefCell::new(None) };
+}
+
+pub fn initialize(sink: HWND) -> io::Result<()> {
+    OPERATIONS.set(Some(Operations {
+        sink,
+        clipboard: clipboard::Worker::start(sink)?,
+        origins: HashMap::new(),
+        request: 0,
+        transfers: Vec::new(),
+        toasts: Vec::new(),
+        undo: UndoStack::default(),
+    }));
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct Origin {
+    hwnd: HWND,
+    number: u32,
+    monitor: HMONITOR,
+    dpi: u32,
+}
+
+impl Origin {
+    unsafe fn window(self) -> Option<Rc<Window>> {
+        if !WINDOWS.with_borrow(|windows| windows.contains(&self.hwnd)) {
+            return None;
+        }
+        let state = GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) as *const Window;
+        if state.as_ref()?.number != self.number {
+            return None;
+        }
+        Rc::increment_strong_count(state);
+        Some(Rc::from_raw(state))
+    }
+
+    unsafe fn status(self, text: String) {
+        if let Some(window) = self.window() {
+            window.show_file_status(self.hwnd, text);
+        }
+    }
+}
+
+impl Window {
+    pub unsafe fn clipboard_command(&self, hwnd: HWND, action: ClipboardCommand) {
+        let request = {
+            let view = self.view.borrow();
+            if action == ClipboardCommand::Paste {
+                Request::GetFiles(view.folder().to_path_buf())
+            } else {
+                if view.selection.is_empty() {
+                    return;
+                }
+                let paths = view.rows.iter().map(|row| row.entry())
+                    .filter(|entry| view.selection.contains(&entry.name))
+                    .map(|entry| view.selected_path(entry))
+                    .collect();
+                match action {
+                    ClipboardCommand::Copy => Request::SetFiles(paths, Operation::Copy),
+                    ClipboardCommand::Cut => Request::SetFiles(paths, Operation::Move),
+                    ClipboardCommand::CopyPaths => Request::SetPaths(paths),
+                    ClipboardCommand::Paste => unreachable!(),
+                }
+            }
+        };
+        let origin = Origin {
+            hwnd,
+            number: self.number,
+            monitor: MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+            dpi: self.dpi.get(),
+        };
+        OPERATIONS.with_borrow_mut(|operations| {
+            if let Some(operations) = operations {
+                operations.request(origin, request);
+            }
+        });
+    }
+}
+
+pub unsafe fn clipboard_ready() {
+    OPERATIONS.with_borrow_mut(|operations| {
+        if let Some(operations) = operations {
+            while let Ok((id, reply)) = operations.clipboard.replies.try_recv() {
+                let Some(origin) = operations.origins.remove(&id) else { continue };
+                match reply {
+                    Reply::Status(text) => origin.status(text),
+                    Reply::Paste(files, destination) => operations.paste(origin, files, destination),
+                }
+            }
+        }
+    });
+}
+
+pub unsafe fn update() {
+    OPERATIONS.with_borrow_mut(|operations| {
+        if let Some(operations) = operations {
+            operations.update();
+        }
+    });
+}
+
+struct Transfer {
+    running: RunningJob,
+    origin: Origin,
+    operation: Operation,
+    destination: PathBuf,
+    cut_sequence: Option<u32>,
+    started: Instant,
+    progress: TransferProgress,
+    conflict: Option<PendingConflict>,
+    dialog: Option<HWND>,
+}
+
+struct PendingConflict {
+    files: Vec<ConflictFile>,
+    total: usize,
+    answer: Sender<ConflictAnswer>,
+}
+
+struct Toast {
+    id: JobId,
+    hwnd: HWND,
+    origin: Origin,
+    expires: Option<Instant>,
+}
+
+struct Operations {
+    sink: HWND,
+    clipboard: clipboard::Worker,
+    origins: HashMap<usize, Origin>,
+    request: usize,
+    transfers: Vec<Transfer>,
+    toasts: Vec<Toast>,
+    undo: UndoStack,
+}
+
+impl Operations {
+    unsafe fn request(&mut self, origin: Origin, request: Request) {
+        self.request = self.request.wrapping_add(1);
+        if self.clipboard.send.send((self.request, request)).is_ok() {
+            self.origins.insert(self.request, origin);
+        } else {
+            origin.status("Can't use clipboard".into());
+        }
+    }
+
+    unsafe fn paste(&mut self, origin: Origin, files: clipboard::Files, destination: PathBuf) {
+        let operation = files.operation;
+        let cut_sequence = (operation == Operation::Move).then_some(files.sequence);
+        let verb = if operation == Operation::Copy { "copy" } else { "move" };
+        diag::log(&format!("clip: paste {} {verb} -> {}", files.paths.len(), destination.display()));
+        let started = Instant::now();
+        let job = Job { operation, sources: files.paths, destination: destination.clone() };
+        match fileops::start(job, self.sink) {
+            Ok(running) => {
+                if self.transfers.is_empty() && self.toasts.is_empty() {
+                    SetTimer(Some(self.sink), TIMER, 50, None);
+                }
+                self.transfers.push(Transfer {
+                    running,
+                    origin,
+                    operation,
+                    destination,
+                    cut_sequence,
+                    started,
+                    progress: TransferProgress::default(),
+                    conflict: None,
+                    dialog: None,
+                });
+            }
+            Err(error) => origin.status(format!("Can't paste: {error}")),
+        }
+    }
+
+    unsafe fn update(&mut self) {
+        // 完了を先に受け取ると, UIが遅れても短い操作では通知を出さない.
+        let mut index = 0;
+        while index < self.transfers.len() {
+            if let Some(outcome) = self.transfers[index].receive() {
+                let transfer = self.transfers.remove(index);
+                self.finish(transfer, outcome);
+            } else {
+                index += 1;
+            }
+        }
+        self.update_dialogs();
+
+        let now = Instant::now();
+        let mut removed = HashSet::new();
+        self.toasts.retain(|toast| {
+            if toast.expires.is_some_and(|time| now >= time) || !IsWindow(Some(toast.hwnd)).as_bool() {
+                if IsWindow(Some(toast.hwnd)).as_bool() {
+                    let _ = DestroyWindow(toast.hwnd);
+                }
+                diag::log(&format!("toast: hide {}", toast.id));
+                removed.insert(toast.origin.monitor.0);
+                false
+            } else {
+                true
+            }
+        });
+        let mut positions = HashMap::new();
+        for toast in &self.toasts {
+            let offset = positions.entry(toast.origin.monitor.0).or_insert(0);
+            let (bounds, height) = toast_bounds(toast.origin, *offset);
+            if removed.contains(&toast.origin.monitor.0) {
+                let _ = SetWindowPos(toast.hwnd, None, bounds.left, bounds.top, 0, 0,
+                    SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
+            }
+            *offset += height;
+        }
+        for transfer in &self.transfers {
+            let id = transfer.running.id;
+            if let Some(toast) = self.toasts.iter().find(|toast| toast.id == id) {
+                transfer.draw_progress(toast.hwnd);
+            } else if now.duration_since(transfer.started) >= SHOW_DELAY {
+                let offset = positions.entry(transfer.origin.monitor.0).or_insert(0);
+                let (bounds, height) = toast_bounds(transfer.origin, *offset);
+                match operation_windows::show_toast(transfer.running.cancel.clone(), bounds, transfer.origin.dpi) {
+                    Ok(hwnd) => {
+                        transfer.draw_progress(hwnd);
+                        let RECT { left, top, right, bottom } = operation_windows::cancel_rect(hwnd);
+                        diag::log(&format!("toast: show {id} cancel={left},{top},{right},{bottom}"));
+                        self.toasts.push(Toast { id, hwnd, origin: transfer.origin, expires: None });
+                        *offset += height;
+                    }
+                    Err(error) => diag::log(&format!("error: progress notification: {error}")),
+                }
+            }
+        }
+        if self.transfers.is_empty() && self.toasts.is_empty() {
+            let _ = KillTimer(Some(self.sink), TIMER);
+        }
+    }
+
+    unsafe fn update_dialogs(&mut self) {
+        let mut modal_owners = HashSet::new();
+        for transfer in &mut self.transfers {
+            transfer.dialog = transfer.dialog.filter(|&hwnd| IsWindow(Some(hwnd)).as_bool());
+            if transfer.dialog.is_some() {
+                modal_owners.insert(transfer.origin.number);
+            }
+        }
+        for transfer in &mut self.transfers {
+            let owner = transfer.origin;
+            if transfer.conflict.is_none() || modal_owners.contains(&owner.number) {
+                continue;
+            }
+            let conflict = transfer.conflict.take().unwrap();
+            if owner.window().is_some() && !transfer.running.cancel.load(Ordering::Relaxed) {
+                transfer.dialog = show_conflict(transfer.running.id, owner.hwnd, &transfer.destination, conflict);
+                if transfer.dialog.is_some() {
+                    modal_owners.insert(owner.number);
+                }
+            }
+        }
+    }
+
+    unsafe fn finish(&mut self, transfer: Transfer, outcome: Outcome) {
+        if let Some(hwnd) = transfer.dialog.filter(|&hwnd| IsWindow(Some(hwnd)).as_bool()) {
+            SendMessageW(hwnd, WM_CLOSE, None, None);
+        }
+        let summary = &outcome.summary;
+        let destination = transfer.destination.as_os_str();
+        let operation = transfer.operation;
+        transfer.origin.status(summary.status_text(operation, destination));
+        if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == transfer.running.id) {
+            let (title, line) = summary.notification_text(operation, destination);
+            operation_windows::set_toast(toast.hwnd, &title, &line, 1.0, true);
+            toast.expires = Some(Instant::now() + DISMISS_DELAY);
+        }
+        // 切り取りの貼り付けは, 完了時に残りの項目を追跡せずクリップボードを空にする.
+        // clear_cut側で世代を照合し, 貼り付け中に置かれた別の内容は消さない.
+        if let Some(sequence) = transfer.cut_sequence.filter(|_| !summary.canceled) {
+            let _ = self.clipboard.send.send((0, Request::ClearCut(sequence)));
+        }
+        self.undo.record_transfer(
+            transfer.running.id as u64,
+            operation,
+            transfer.destination.into_os_string(),
+            TransferChanges {
+                created: outcome.created.into_iter().map(PathBuf::into_os_string).collect(),
+                moved: outcome.moved,
+                removed_folders: outcome.removed_folders.into_iter().map(PathBuf::into_os_string).collect(),
+            },
+            summary.replaced != 0,
+        );
+    }
+}
+
+impl Transfer {
+    fn receive(&mut self) -> Option<Outcome> {
+        for event in self.running.events.try_iter() {
+            match event {
+                Event::Conflict { conflicts, total, answer } => {
+                    self.conflict = Some(PendingConflict { files: conflicts, total, answer });
+                }
+                Event::Progress(progress) => self.progress = progress,
+                Event::Finished(outcome) => return Some(outcome),
+            }
+        }
+        None
+    }
+
+    unsafe fn draw_progress(&self, hwnd: HWND) {
+        let (title, line) = self.progress.text(self.operation, self.destination.as_os_str());
+        let fraction = if self.progress.bytes_total > 0 {
+            self.progress.bytes_done as f64 / self.progress.bytes_total as f64
+        } else if self.progress.files_total > 0 {
+            self.progress.files_done as f64 / self.progress.files_total as f64
+        } else {
+            0.0
+        };
+        operation_windows::set_toast(hwnd, &title, &line, fraction.clamp(0.0, 1.0), false);
+    }
+}
+
+unsafe fn show_conflict(id: JobId, owner: HWND, destination: &Path, pending: PendingConflict) -> Option<HWND> {
+    let first = pending.files.first()?;
+    let (title, body, hint) = conflict_text(
+        pending.files.len(), pending.total, destination.as_os_str(), &first.conflict.keep_both_name,
+    );
+    let year = i32::from(GetLocalTime().wYear);
+    let rows = pending.files.into_iter().map(|file| {
+        let path = file.conflict.paths.source;
+        let name = Path::new(&path).file_name().unwrap_or(&path).to_os_string();
+        let new = conflict_date(file.source_modified.and_then(read_folder::local_date), year);
+        let old = conflict_date(file.destination_modified.and_then(read_folder::local_date), year);
+        ConflictRow { name, dates: format!("new {new} · old {old}") }
+    }).collect();
+    match operation_windows::show_conflict(owner, id, title, body, hint, rows, pending.answer) {
+        Ok(hwnd) => Some(hwnd),
+        Err(error) => {
+            diag::log(&format!("error: conflict dialog: {error}"));
+            None
+        }
+    }
+}
+
+unsafe fn toast_bounds(origin: Origin, offset: i32) -> (RECT, i32) {
+    let scale = |px| scale(px, origin.dpi);
+    let mut monitor = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if !GetMonitorInfoW(origin.monitor, &mut monitor).as_bool() {
+        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(std::ptr::from_mut(&mut monitor.rcWork).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+    }
+    let height = scale(TOAST_HEIGHT);
+    let right = monitor.rcWork.right - 16;
+    let bottom = monitor.rcWork.bottom - 16 - offset;
+    (RECT { left: right - scale(TOAST_WIDTH), top: bottom - height, right, bottom }, height + scale(8))
+}

@@ -192,6 +192,9 @@ unsafe fn window_proc_inner(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 let _ = request.reply.send(opened);
             }
         }
+        super::clipboard::WM_CLIPBOARD_RESULT => super::file_ui::clipboard_ready(),
+        super::fileops::WM_FILE_OPERATION => super::file_ui::update(),
+        WM_TIMER if wp.0 == super::file_ui::TIMER => super::file_ui::update(),
         super::icons::WM_ICONS_READY => super::redraw_icons(),
         super::dict::WM_DICT_READY => super::refresh_filters(),
         WM_CLOSE => PostQuitMessage(0),

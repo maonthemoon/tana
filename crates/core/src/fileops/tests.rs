@@ -316,9 +316,12 @@ fn undo_completion_identifies_the_operation_and_reports_skipped_items() {
         created: vec![r"D:\dst\a.txt".into(), r"D:\dst\b.txt".into(), r"D:\dst\c.txt".into()],
     };
     assert_eq!(copy.completion_text(1), "Undid: copy to dst (2 items to the Recycle Bin) (1 skipped)");
-    let move_one = UndoAction::Move(vec![pair(r"C:\src\a.txt", r"D:\dst\a.txt")]);
+    let move_one = UndoAction::Move { entries: vec![pair(r"C:\src\a.txt", r"D:\dst\a.txt")], removed_folders: vec![] };
     assert_eq!(move_one.completion_text(0), "Undid: moved a.txt back to src");
-    let move_many = UndoAction::Move(vec![pair(r"C:\src\a.txt", r"D:\dst\a.txt"), pair(r"C:\src\b.txt", r"D:\dst\b.txt")]);
+    let move_many = UndoAction::Move {
+        entries: vec![pair(r"C:\src\a.txt", r"D:\dst\a.txt"), pair(r"C:\src\b.txt", r"D:\dst\b.txt")],
+        removed_folders: vec![],
+    };
     assert_eq!(move_many.completion_text(0), "Undid: moved 2 items back to src");
     let rename = UndoAction::Rename(pair(r"C:\src\a.txt", r"C:\src\b.txt"));
     assert_eq!(rename.completion_text(0), "Undid: renamed b.txt back to a.txt");
@@ -335,4 +338,66 @@ fn clipboard_path_text_keeps_spaces_and_uses_crlf_without_quotes() {
         OsString::from(format!("{first}\r\n{second}")), "Copied 2 paths".into(),
     )));
     assert_eq!(copy_paths(&[] as &[&str]), None);
+}
+
+#[test]
+fn file_clipboard_shortcuts_only_run_when_the_list_has_focus() {
+    use ClipboardCommand::*;
+
+    for (key, shift, command) in [(0x43, false, Copy), (0x58, false, Cut),
+        (0x56, false, Paste), (0x43, true, CopyPaths)]
+    {
+        assert_eq!(ClipboardCommand::from_key(true, key, true, shift, false), Some(command));
+        assert_eq!(ClipboardCommand::from_key(false, key, true, shift, false), None);
+        assert_eq!(ClipboardCommand::from_key(true, key, false, shift, false), None);
+        assert_eq!(ClipboardCommand::from_key(true, key, true, shift, true), None);
+    }
+    assert_eq!(ClipboardCommand::from_key(true, 0x58, true, true, false), None);
+    assert_eq!(ClipboardCommand::from_key(true, 0x56, true, true, false), None);
+}
+
+#[test]
+fn clipboard_status_uses_singular_for_one_copied_item() {
+    assert_eq!(Operation::Copy.clipboard_status(1), "1 item copied");
+    assert_eq!(Operation::Copy.clipboard_status(3), "3 items copied");
+    assert_eq!(Operation::Move.clipboard_status(1), "1 items cut");
+    assert_eq!(Operation::Move.clipboard_status(2), "2 items cut");
+}
+
+#[test]
+fn conflict_text_uses_destination_name_and_planned_copy_name() {
+    let (title, body, hint) = conflict_text(1, 3, OsStr::new(r"C:\work\dst"), OsStr::new("a (3).txt"));
+    assert_eq!(title, "1 file already exists");
+    assert_eq!(body, "1 of 3 files already exist in dst.");
+    assert_eq!(hint, "Keep both names the copy like a (3).txt.");
+    assert_eq!(conflict_text(2, 3, OsStr::new(r"C:\work\dst"), OsStr::new("a (2).txt")).0,
+        "2 files already exist");
+}
+
+#[test]
+fn conflict_date_shows_year_only_for_other_years() {
+    use crate::listing::LocalDateTime;
+    let date = LocalDateTime { year: 2026, month: 12, day: 8, hour: 9, minute: 40 };
+    assert_eq!(conflict_date(Some(date), 2026), "12/08");
+    assert_eq!(conflict_date(Some(date), 2027), "2026/12/08");
+    assert_eq!(conflict_date(None, 2026), "—");
+}
+
+#[test]
+fn undo_records_only_transfers_that_changed_files_or_folders() {
+    let mut undo = UndoStack::default();
+    let source = r"C:\src\sub";
+    let destination = r"D:\dst";
+    undo.record_transfer(1, Operation::Move, destination.into(), TransferChanges {
+        removed_folders: vec![source.into()],
+        ..TransferChanges::default()
+    }, false);
+    undo.record_transfer(2, Operation::Copy, destination.into(), TransferChanges::default(), true);
+    undo.record_transfer(3, Operation::Copy, destination.into(), TransferChanges::default(), false);
+
+    assert_eq!(undo.pop(), Err(UndoUnavailable::Replaced));
+    let merged = undo.pop().unwrap();
+    assert_eq!(merged.action.completion_text(0), "Undid: moved sub back to src");
+    assert_eq!(merged.action, UndoAction::Move { entries: vec![], removed_folders: vec![source.into()] });
+    assert_eq!(undo.pop(), Err(UndoUnavailable::Empty));
 }

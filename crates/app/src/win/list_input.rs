@@ -3,6 +3,7 @@
 use super::{open_file, paint, show_hidden, toggle_hidden, Window};
 use std::ffi::OsString;
 use std::path::Path;
+use tana_core::fileops::ClipboardCommand;
 use tana_core::listing::{ScrollPosition, SelectionAction};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
@@ -314,6 +315,14 @@ impl Window {
                 }
                 _ => false,
             };
+        }
+        if let Some(action) = ClipboardCommand::from_key(
+            msg.hwnd == hwnd && GetFocus() == hwnd, key.0, ctrl, shift, alt,
+        ) {
+            if msg.lParam.0 & (1 << 30) == 0 {
+                self.clipboard_command(hwnd, action);
+            }
+            return true;
         }
         match (key, ctrl, shift) {
             (VK_BACK, false, false) => self.navigate(hwnd, Move::Backspace),

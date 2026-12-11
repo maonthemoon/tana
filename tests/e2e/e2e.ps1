@@ -523,4 +523,324 @@ Invoke-Case "13 F5で一覧を読み直す" {
     } 10000)
 } $reset
 
+function New-TransferFixture([string]$Case, [switch]$EmptySubfolder) {
+    $folder = Join-Path $env:TEMP "tana-e2e\transfer-$Case-$PID"
+    $src = Join-Path $folder "src"
+    $dst = Join-Path $folder "dst"
+    $dst2 = Join-Path $folder "dst2"
+    New-Item -ItemType Directory -Force -Path @((Join-Path $src "sub"), $dst, $dst2) -ErrorAction Stop | Out-Null
+    [IO.File]::WriteAllText((Join-Path $src "a.txt"), "source a")
+    [IO.File]::WriteAllText((Join-Path $src "b.txt"), "source b")
+    if (-not $EmptySubfolder) {
+        [IO.File]::WriteAllText((Join-Path $src "sub\c.txt"), "source c")
+    }
+    return @{ Src = $src; Dst = $dst; Dst2 = $dst2 }
+}
+
+function Open-TransferFolder([string]$Folder, $Window) {
+    [E2E]::Press($VK.L, $VK.Ctrl)
+    if (-not (Wait-Until {
+        $focused = [TanaE2E]::FocusedControl($Window.Handle)
+        $focused -ne [IntPtr]::Zero -and $focused -ne $Window.Handle -and [TanaE2E]::AllTextSelected($focused)
+    } 5000)) { return $false }
+    [E2E]::Type($Folder)
+    [E2E]::Press($VK.Enter)
+    $pattern = '^view: 1 ' + [regex]::Escape($Folder) + ' sort='
+    Wait-Until {
+        (Get-ListingView) -cmatch $pattern -and [TanaE2E]::FocusedControl($Window.Handle) -eq $Window.Handle
+    } 10000
+}
+
+Invoke-Case "14 コピーして貼る 切り取って貼る" {
+    $fixture = New-TransferFixture "14"
+    $focused = Start-ListingTana $fixture.Src
+    Check "14 一覧の窓が前面にある" $focused
+    if (-not $focused) { return }
+    $window = @(Get-AppWindows)[0]
+
+    [E2E]::Press($VK.A, $VK.Ctrl)
+    [E2E]::Press($VK.C, $VK.Ctrl)
+    $copied = Wait-Until { (Get-CaseLog) -cmatch ($timePattern + 'clip: set copy 3\r?$') } 10000
+    Check "14 srcで3件をコピーする" $copied
+    if (-not $copied) { return }
+
+    $opened = Open-TransferFolder $fixture.Dst $window
+    Check "14 空のdstを開く" $opened
+    if (-not $opened) { return }
+    [E2E]::Press($VK.V, $VK.Ctrl)
+    $copyDone = 'op: done \d+ copy ok=3 replaced=0 skipped=0 failed=0 canceled=0\r?$'
+    $received = Wait-Until {
+        (Get-CaseLog) -cmatch ($timePattern + $copyDone) -and (Get-ListingView) -cmatch ' rows=sub\|a\.txt\|b\.txt$'
+    } 10000
+    Check "14 3件のコピーが終わりdstの一覧に3件出る" $received
+    if (-not $received) { return }
+    foreach ($file in @("a.txt", "b.txt", "sub\c.txt")) {
+        $original = Join-Path $fixture.Src $file
+        $copy = Join-Path $fixture.Dst $file
+        Check "14 srcとdstに$fileが同じ内容で残る" (
+            (Test-Path -LiteralPath $original -PathType Leaf) -and (Test-Path -LiteralPath $copy -PathType Leaf) -and
+            [IO.File]::ReadAllText($original) -ceq [IO.File]::ReadAllText($copy)
+        )
+    }
+
+    [E2E]::Press(0x24) # Homeでsubを選び, 1つ下のa.txtへ移る.
+    [E2E]::Press($VK.Down)
+    $selected = Wait-Until { (Get-ListingView) -cmatch ' sel=a\.txt rows=' } 5000
+    Check "14 dstでa.txtを選ぶ" $selected
+    if (-not $selected) { return }
+    [E2E]::Press($VK.C, $VK.Ctrl)
+    $copied = Wait-Until { (Get-CaseLog) -cmatch ($timePattern + 'clip: set copy 1\r?$') } 10000
+    Check "14 dstのa.txtをコピーする" $copied
+    if (-not $copied) { return }
+    [E2E]::Press($VK.V, $VK.Ctrl)
+    $duplicate = Join-Path $fixture.Dst "a (2).txt"
+    $duplicated = Wait-Until {
+        (Get-CaseLog) -cmatch ($timePattern + 'op: done \d+ copy ok=1 replaced=0 skipped=0 failed=0 canceled=0\r?$') -and
+        (Test-Path -LiteralPath $duplicate -PathType Leaf)
+    } 10000
+    Check "14 同じフォルダーに貼ると確認画面なしでa (2).txtができる" (
+        $duplicated -and [IO.File]::ReadAllText($duplicate) -ceq "source a" -and (Get-CaseLog) -cnotmatch ($timePattern + 'dialog: conflict ')
+    )
+    if (-not $duplicated) { return }
+
+    $opened = Open-TransferFolder $fixture.Src $window
+    $ready = $opened -and (Wait-Until { (Get-ListingView) -cmatch ' rows=sub\|a\.txt\|b\.txt$' } 10000)
+    Check "14 srcへ戻り3件が表示される" $ready
+    if (-not $ready) { return }
+    [E2E]::Press(0x23) # End
+    $selected = Wait-Until { (Get-ListingView) -cmatch ' sel=b\.txt rows=' } 5000
+    Check "14 srcでb.txtを選ぶ" $selected
+    if (-not $selected) { return }
+    [E2E]::Press($VK.X, $VK.Ctrl)
+    $cut = Wait-Until { (Get-CaseLog) -cmatch ($timePattern + 'clip: set cut 1\r?$') } 10000
+    Check "14 b.txtを切り取る" $cut
+    if (-not $cut) { return }
+
+    $opened = Open-TransferFolder $fixture.Dst2 $window
+    Check "14 空のdst2を開く" $opened
+    if (-not $opened) { return }
+    [E2E]::Press($VK.V, $VK.Ctrl)
+    $source = Join-Path $fixture.Src "b.txt"
+    $target = Join-Path $fixture.Dst2 "b.txt"
+    $moved = Wait-Until {
+        $caseLog = Get-CaseLog
+        $caseLog -cmatch ($timePattern + 'op: done \d+ move ok=1 replaced=0 skipped=0 failed=0 canceled=0\r?$') -and
+        $caseLog -cmatch ($timePattern + 'status: 1 Moved 1 item to dst2\r?$') -and
+        -not (Test-Path -LiteralPath $source) -and (Test-Path -LiteralPath $target -PathType Leaf) -and
+        [IO.File]::ReadAllText($target) -ceq "source b"
+    } 10000
+    Check "14 b.txtがsrcから消えてdst2へ移る" $moved
+    if (-not $moved) { return }
+    [E2E]::Press($VK.V, $VK.Ctrl)
+    Check "14 切り取りを貼り終えるとクリップボードが空になる" (Wait-Until {
+        (Get-CaseLog) -cmatch ($timePattern + 'clip: empty\r?$')
+    } 10000)
+} $reset
+
+Invoke-Case "15 パスとしてコピー" {
+    $fixture = New-TransferFixture "15"
+    $focused = Start-ListingTana $fixture.Src
+    Check "15 一覧の窓が前面にある" $focused
+    if (-not $focused) { return }
+
+    [E2E]::Press(0x24) # Home
+    [E2E]::Press($VK.Down)
+    $selected = Wait-Until { (Get-ListingView) -cmatch ' sel=a\.txt rows=' } 5000
+    Check "15 a.txtを選ぶ" $selected
+    if (-not $selected) { return }
+    [E2E]::Press($VK.C, $VK.Ctrl, $VK.Shift)
+    $expected = Join-Path $fixture.Src "a.txt"
+    Check "15 Ctrl+Shift+Cでa.txtのフルパス1行がクリップボードに入る" (Wait-Until {
+        (Get-CaseLog) -cmatch ($timePattern + 'clip: path 1\r?$') -and (Get-Clipboard -Raw) -ceq $expected
+    } 10000)
+} $reset
+
+function Get-TransferTree([string]$Folder) {
+    $entries = Get-ChildItem -LiteralPath $Folder -Recurse -Force -ErrorAction Stop | Sort-Object FullName
+    ($entries | ForEach-Object {
+        $relative = [IO.Path]::GetRelativePath($Folder, $_.FullName)
+        if ($_.PSIsContainer) { "$relative\" }
+        else { $relative + " " + (Get-FileHash -LiteralPath $_.FullName -ErrorAction Stop).Hash }
+    }) -join "`n"
+}
+
+Invoke-Case "16 同じ名前のファイル" {
+    # 3件目を空のsubにすると, 貼り直しても同名になるのはa.txtとb.txtの2件.
+    $fixture = New-TransferFixture "16" -EmptySubfolder
+    $year = [DateTime]::Now.Year
+    foreach ($name in @("a.txt", "b.txt")) {
+        $source = Join-Path $fixture.Src $name
+        $target = Join-Path $fixture.Dst $name
+        [IO.File]::WriteAllText($target, "old $name")
+        [IO.File]::SetLastWriteTime($source, [datetime]::new($year, 12, 8))
+        [IO.File]::SetLastWriteTime($target, [datetime]::new($year, 12, 7))
+    }
+    $focused = Start-ListingTana $fixture.Src
+    Check "16 一覧の窓が前面にある" $focused
+    if (-not $focused) { return }
+    $window = @(Get-AppWindows)[0]
+    [E2E]::Press($VK.A, $VK.Ctrl)
+    [E2E]::Press($VK.C, $VK.Ctrl)
+    $copied = Wait-Until { (Get-CaseLog) -cmatch ($timePattern + 'clip: set copy 3\r?$') } 10000
+    Check "16 srcで3件をコピーする" $copied
+    if (-not $copied) { return }
+    $opened = Open-TransferFolder $fixture.Dst $window
+    Check "16 同名の2件があるdstを開く" $opened
+    if (-not $opened) { return }
+
+    $dialogTitle = "2 files already exist"
+    $conflictPattern = $timePattern + 'dialog: conflict (\d+) 2\r?$'
+    foreach ($choice in @("keep", "replace", "skip", "cancel")) {
+        $offset = (Get-CaseLog).Length
+        $before = Get-TransferTree $fixture.Dst
+        [E2E]::Press($VK.V, $VK.Ctrl)
+        $dialog = Wait-Until {
+            (Get-CaseLog).Substring($offset) -cmatch $conflictPattern -and
+            @(Get-AppWindows | Where-Object { $_.Title -ceq $dialogTitle -and $_.Foreground }).Count -eq 1
+        } 10000
+        Check "16 $choice の前に同名2件の画面が前面に出る" $dialog
+        if (-not $dialog) { return }
+        $id = [regex]::Match((Get-CaseLog).Substring($offset), $conflictPattern).Groups[1].Value
+
+        switch ($choice) {
+            "keep" {
+                Save-Screen "16_conflict" | Out-Null
+                [E2E]::Press($VK.K, $VK.Alt)
+                $result = 'replaced=0 skipped=0 failed=0 canceled=0'
+            }
+            "replace" {
+                [E2E]::Press($VK.R, $VK.Alt)
+                $result = 'replaced=2 skipped=0 failed=0 canceled=0'
+            }
+            "skip" {
+                [E2E]::Press($VK.S, $VK.Alt)
+                $result = 'replaced=0 skipped=2 failed=0 canceled=0'
+            }
+            "cancel" {
+                [E2E]::Press($VK.Esc)
+                $result = 'replaced=0 skipped=0 failed=0 canceled=1'
+            }
+        }
+        $resolved = Wait-Until {
+            $caseLog = (Get-CaseLog).Substring($offset)
+            $caseLog -cmatch ($timePattern + "op: resolve $id $choice\r?$") -and
+            $caseLog -cmatch ($timePattern + "op: done $id copy ok=\d+ $result\r?$") -and
+            [TanaE2E]::FocusedControl($window.Handle) -eq $window.Handle -and
+            @(Get-AppWindows | Where-Object { $_.Title -ceq $dialogTitle }).Count -eq 0
+        } 10000
+        Check "16 $choice を選ぶと指定の件数で操作が終わる" $resolved
+        if (-not $resolved) { return }
+
+        if ($choice -eq "keep") {
+            $a = Join-Path $fixture.Dst "a (2).txt"
+            $b = Join-Path $fixture.Dst "b (2).txt"
+            Check "16 Alt+Kでa (2).txtとb (2).txtができ, 元のa.txtとb.txtが残る" (
+                (Test-Path -LiteralPath $a -PathType Leaf) -and (Test-Path -LiteralPath $b -PathType Leaf) -and
+                [IO.File]::ReadAllText($a) -ceq "source a" -and [IO.File]::ReadAllText($b) -ceq "source b" -and
+                [IO.File]::ReadAllText((Join-Path $fixture.Dst "a.txt")) -ceq "old a.txt" -and
+                [IO.File]::ReadAllText((Join-Path $fixture.Dst "b.txt")) -ceq "old b.txt"
+            )
+        } elseif ($choice -eq "replace") {
+            Check "16 Alt+Rでa.txtとb.txtがsrcの内容になる" (
+                [IO.File]::ReadAllText((Join-Path $fixture.Dst "a.txt")) -ceq "source a" -and
+                [IO.File]::ReadAllText((Join-Path $fixture.Dst "b.txt")) -ceq "source b"
+            )
+        } else {
+            Check "16 $choice の前後でdstの名前と内容に変化がない" ((Get-TransferTree $fixture.Dst) -ceq $before)
+        }
+    }
+} $reset
+
+$progressFixture = Join-Path $env:TEMP "tana-e2e\transfer-17-$PID"
+Invoke-Case "17 進み具合の知らせと取り消し" {
+    $src = Join-Path $progressFixture "src"
+    $dst = Join-Path $progressFixture "dst"
+    $big = Join-Path $src "big"
+    New-Item -ItemType Directory -Force -Path @($big, $dst) -ErrorAction Stop | Out-Null
+    for ($i = 1; $i -le 4; $i++) {
+        fsutil file createnew (Join-Path $big "$i.bin") 1073741824 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "fsutil file createnewで$i.binを作れません" }
+    }
+    [IO.File]::WriteAllText((Join-Path $src "small.txt"), "small")
+    $focused = Start-ListingTana $src
+    Check "17 一覧の窓が前面にある" $focused
+    if (-not $focused) { return }
+    $window = @(Get-AppWindows)[0]
+    [E2E]::Press(0x24) # Home
+    $selected = Wait-Until { (Get-ListingView) -cmatch ' sel=big rows=' } 5000
+    Check "17 1GBのファイルが4つ入ったbigを選ぶ" $selected
+    if (-not $selected) { return }
+    [E2E]::Press($VK.C, $VK.Ctrl)
+    $clipPattern = $timePattern + 'clip: set copy 1\r?$'
+    $copied = Wait-Until { (Get-CaseLog) -cmatch $clipPattern } 10000
+    Check "17 bigをコピーする" $copied
+    if (-not $copied) { return }
+    $opened = Open-TransferFolder $dst $window
+    Check "17 空のdstを開く" $opened
+    if (-not $opened) { return }
+
+    [E2E]::Press($VK.V, $VK.Ctrl)
+    $toastPattern = $timePattern + 'toast: show (\d+) cancel=(-?\d+),(-?\d+),(-?\d+),(-?\d+)\r?$'
+    $shown = Wait-Until { (Get-CaseLog) -cmatch $toastPattern } 10000
+    Check "17 bigを貼ると進み具合の知らせが出る" $shown
+    if (-not $shown) { return }
+    $toast = [regex]::Match((Get-CaseLog), $toastPattern)
+    $id = $toast.Groups[1].Value
+    $left = [int]$toast.Groups[2].Value
+    $top = [int]$toast.Groups[3].Value
+    $right = [int]$toast.Groups[4].Value
+    $bottom = [int]$toast.Groups[5].Value
+    $hasButton = $left -lt $right -and $top -lt $bottom
+    Check "17 Cancelの座標が取れる" $hasButton
+    if (-not $hasButton) { return }
+    Save-Screen "17_progress" | Out-Null
+    [E2E]::Click([int](($left + $right) / 2), [int](($top + $bottom) / 2), $false)
+
+    $canceled = Wait-Until {
+        (Get-CaseLog) -cmatch ($timePattern + "op: done $id copy ok=\d+ replaced=\d+ skipped=\d+ failed=\d+ canceled=1\r?$")
+    } 30000
+    Check "17 Cancelをクリックするとbigのコピーが取り消される" $canceled
+    if (-not $canceled) { return }
+    Check "17 dstに書きかけの一時ファイルが残らない" (
+        @(Get-ChildItem -LiteralPath $dst -Recurse -Force -ErrorAction Stop | Where-Object {
+            $_.Name -like '.tana-*.tmp' -or (-not $_.PSIsContainer -and $_.Extension -eq '.bin' -and $_.Length -ne 1073741824)
+        }).Count -eq 0
+    )
+    $hidden = Wait-Until { (Get-CaseLog) -cmatch ($timePattern + "toast: hide $id\r?$") } 10000
+    Check "17 取り消した操作の知らせが消える" $hidden
+    if (-not $hidden) { return }
+
+    $opened = Open-TransferFolder $src $window
+    $ready = $opened -and (Wait-Until { (Get-ListingView) -cmatch ' rows=big\|small\.txt$' } 10000)
+    Check "17 srcへ戻りsmall.txtが表示される" $ready
+    if (-not $ready) { return }
+    [E2E]::Press(0x23) # End
+    $selected = Wait-Until { (Get-ListingView) -cmatch ' sel=small\.txt rows=' } 5000
+    Check "17 small.txtを選ぶ" $selected
+    if (-not $selected) { return }
+    [E2E]::Press($VK.C, $VK.Ctrl)
+    $copied = Wait-Until { [regex]::Matches((Get-CaseLog), $clipPattern).Count -eq 2 } 10000
+    Check "17 small.txtをコピーする" $copied
+    if (-not $copied) { return }
+    $opened = Open-TransferFolder $dst $window
+    Check "17 small.txtを貼るdstを開く" $opened
+    if (-not $opened) { return }
+    $offset = (Get-CaseLog).Length
+    [E2E]::Press($VK.V, $VK.Ctrl)
+    $small = Join-Path $dst "small.txt"
+    $finished = Wait-Until {
+        (Get-CaseLog).Substring($offset) -cmatch ($timePattern + 'op: done \d+ copy ok=1 replaced=0 skipped=0 failed=0 canceled=0\r?$') -and
+        (Test-Path -LiteralPath $small -PathType Leaf) -and [IO.File]::ReadAllText($small) -ceq "small"
+    } 10000
+    Check "17 小さいファイル1つのコピーが終わる" $finished
+    if (-not $finished) { return }
+    $shown = Wait-Until { (Get-CaseLog).Substring($offset) -cmatch ($timePattern + 'toast: show ') } 600
+    Check "17 小さいファイル1つのコピーでは知らせが出ない" (-not $shown)
+} {
+    & $reset
+    if (Test-Path -LiteralPath $progressFixture) {
+        Remove-Item -LiteralPath $progressFixture -Force -Recurse -ErrorAction Stop
+    }
+}
+
 Complete-E2E -Logs @($log)

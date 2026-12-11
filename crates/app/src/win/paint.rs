@@ -73,7 +73,7 @@ pub fn filter_edit_rect(width: i32, dpi: u32) -> RECT {
     }
 }
 
-unsafe fn fill(hdc: HDC, rc: &RECT, color: u32) {
+pub(super) unsafe fn fill(hdc: HDC, rc: &RECT, color: u32) {
     SetDCBrushColor(hdc, rgb(color));
     FillRect(hdc, rc, HBRUSH(GetStockObject(DC_BRUSH).0));
 }
@@ -89,7 +89,7 @@ unsafe fn draw_field_frame(hdc: HDC, rc: RECT, dpi: u32, border: u32) {
     SelectObject(hdc, old_pen);
 }
 
-unsafe fn draw_text(hdc: HDC, text: &str, color: u32, mut rc: RECT, flags: DRAW_TEXT_FORMAT) {
+pub(super) unsafe fn draw_text(hdc: HDC, text: &str, color: u32, mut rc: RECT, flags: DRAW_TEXT_FORMAT) {
     if rc.right <= rc.left {
         return;
     }

@@ -8,7 +8,8 @@ mod tests;
 
 pub use names::{keep_both_name, new_folder_name, rename_selection, validate_name};
 pub use report::{
-    copy_paths, TransferProgress, TransferResult, UndoAction, UndoRecord, UndoStack, UndoUnavailable,
+    conflict_date, conflict_text, copy_paths, TransferChanges, TransferProgress, TransferResult,
+    UndoAction, UndoRecord, UndoStack, UndoUnavailable,
 };
 pub use transfer::{
     drop_operation, Conflict, ConflictAnswer, PlannedItem, Source, TransferAction, TransferError,
@@ -22,6 +23,30 @@ use std::ffi::{OsStr, OsString};
 pub enum Operation {
     Copy,
     Move,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClipboardCommand {
+    Copy,
+    Cut,
+    Paste,
+    CopyPaths,
+}
+
+impl ClipboardCommand {
+    pub fn from_key(list_focused: bool, key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Self> {
+        if !list_focused || !ctrl || alt {
+            // EDITに届く文字のショートカットはWindowsに任せる.
+            return None;
+        }
+        match (key, shift) {
+            (0x43, false) => Some(Self::Copy), // C
+            (0x58, false) => Some(Self::Cut), // X
+            (0x56, false) => Some(Self::Paste), // V
+            (0x43, true) => Some(Self::CopyPaths),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

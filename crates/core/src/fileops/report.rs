@@ -1,9 +1,16 @@
 use super::{path_label, Operation, PathPair};
-use crate::listing::size_text;
+use crate::listing::{size_text, LocalDateTime};
 use std::ffi::{OsStr, OsString};
 use std::time::Duration;
 
 impl Operation {
+    pub fn clipboard_status(self, count: usize) -> String {
+        match self {
+            Self::Copy => format!("{} copied", item_count(count)),
+            Self::Move => format!("{count} items cut"),
+        }
+    }
+
     fn ongoing(self) -> &'static str {
         match self {
             Self::Copy => "Copying",
@@ -129,6 +136,36 @@ fn append_skipped(text: &mut String, skipped: usize) {
     }
 }
 
+pub fn conflict_text(
+    count: usize,
+    total: usize,
+    destination: &OsStr,
+    example: &OsStr,
+) -> (String, String, String) {
+    let title = if count == 1 {
+        "1 file already exists".into()
+    } else {
+        format!("{count} files already exist")
+    };
+    let body = format!(
+        "{count} of {total} files already exist in {}.",
+        path_label(destination).to_string_lossy(),
+    );
+    let hint = format!("Keep both names the copy like {}.", example.to_string_lossy());
+    (title, body, hint)
+}
+
+pub fn conflict_date(date: Option<LocalDateTime>, current_year: i32) -> String {
+    let Some(LocalDateTime { year, month, day, .. }) = date else {
+        return "—".into();
+    };
+    if year == current_year {
+        format!("{month}/{day:02}")
+    } else {
+        format!("{year:04}/{month:02}/{day:02}")
+    }
+}
+
 /// 選択したフルパスを, 選択の順番のままクリップボード用の文字にする.
 pub fn copy_paths(paths: &[impl AsRef<OsStr>]) -> Option<(OsString, String)> {
     let (first, rest) = paths.split_first()?;
@@ -151,7 +188,10 @@ pub enum UndoAction {
         destination: OsString,
         created: Vec<OsString>,
     },
-    Move(Vec<PathPair>),
+    Move {
+        entries: Vec<PathPair>,
+        removed_folders: Vec<OsString>,
+    },
     Rename(PathPair),
     Recycle(Vec<PathPair>),
 }
@@ -165,11 +205,17 @@ impl UndoAction {
                 path_label(destination).to_string_lossy(),
                 created.len().saturating_sub(skipped),
             ),
-            Self::Move(entries) => {
-                let name = undo_items(entries, skipped);
+            Self::Move { entries, removed_folders } => {
+                let name = match (entries.as_slice(), removed_folders.as_slice()) {
+                    ([], [folder]) => path_label(folder).to_string_lossy().into_owned(),
+                    ([], folders) => item_count(folders.len().saturating_sub(skipped)),
+                    _ => undo_items(entries, skipped),
+                };
                 let parent = entries
                     .first()
-                    .map(|entry| super::split_path(&entry.source).0)
+                    .map(|entry| entry.source.as_os_str())
+                    .or_else(|| removed_folders.first().map(OsString::as_os_str))
+                    .map(|source| super::split_path(source).0)
                     .unwrap_or_default();
                 format!(
                     "Undid: moved {name} back to {}",
@@ -220,6 +266,13 @@ impl UndoUnavailable {
 }
 
 #[derive(Default)]
+pub struct TransferChanges {
+    pub created: Vec<OsString>,
+    pub moved: Vec<PathPair>,
+    pub removed_folders: Vec<OsString>,
+}
+
+#[derive(Default)]
 pub struct UndoStack {
     records: Vec<Option<UndoRecord>>,
 }
@@ -227,6 +280,26 @@ pub struct UndoStack {
 impl UndoStack {
     pub fn push(&mut self, record: UndoRecord, replaced: bool) {
         self.records.push((!replaced).then_some(record));
+    }
+
+    pub fn record_transfer(
+        &mut self,
+        operation_id: u64,
+        operation: Operation,
+        destination: OsString,
+        changes: TransferChanges,
+        replaced: bool,
+    ) {
+        let TransferChanges { created, moved, removed_folders } = changes;
+        // 途中で止めた操作も, 実際に書き込んだものは戻せるようにする.
+        let action = match operation {
+            Operation::Copy if replaced || !created.is_empty() => UndoAction::Copy { destination, created },
+            Operation::Move if replaced || !moved.is_empty() || !removed_folders.is_empty() => {
+                UndoAction::Move { entries: moved, removed_folders }
+            }
+            _ => return,
+        };
+        self.push(UndoRecord { operation_id, action }, replaced);
     }
 
     pub fn pop(&mut self) -> Result<UndoRecord, UndoUnavailable> {

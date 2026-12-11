@@ -2,9 +2,11 @@
 
 mod address;
 mod box_folder;
+mod clipboard;
 mod dark;
 mod diag;
 mod dict;
+mod file_ui;
 // ファイル操作の画面への接続は後続作業で行う.
 #[allow(dead_code, unused_imports)]
 mod fileops;
@@ -14,6 +16,7 @@ mod icons;
 mod list_input;
 mod netprobe;
 mod open_file;
+mod operation_windows;
 mod paint;
 mod read_folder;
 mod single_instance;
@@ -29,6 +32,7 @@ use std::ffi::OsString;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 use folder_view::{FolderView, HIGHLIGHT_TIMER, LOADING_TIMER, READ_TIMER};
 use list_input::WM_HIDDEN_CHANGED;
 use read_folder::WM_FOLDER_READ;
@@ -54,6 +58,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use util::wide_os;
 
+const FILE_STATUS_TIMER: usize = 4;
+const FILE_STATUS_TIME: Duration = Duration::from_secs(3);
 const WINDOW_CLASS: PCWSTR = w!("TanaWindow");
 
 thread_local! {
@@ -138,8 +144,10 @@ unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Laun
     }
 
     theme::update_from_windows();
+    operation_windows::register(instance)?;
     let (requests, incoming) = std::sync::mpsc::channel();
     let tray = tray::Tray::new(instance, incoming)?;
+    file_ui::initialize(tray.hwnd).map_err(Error::from)?;
     icons::initialize(tray.hwnd);
     handover::serve(primary, tray.hwnd, requests)?;
     ui_watch::start();
@@ -281,7 +289,7 @@ unsafe fn message_loop() -> Result<()> {
             0 => return Ok(()),
             _ => {}
         }
-        if handle_window_shortcut(&msg) {
+        if operation_windows::handle_key(&msg) || handle_window_shortcut(&msg) {
             continue;
         }
         let _ = TranslateMessage(&msg);
@@ -327,6 +335,7 @@ unsafe fn handle_window_shortcut(msg: &MSG) -> bool {
 
 unsafe fn redraw_icons() {
     if icons::receive() {
+        operation_windows::invalidate_icons();
         for hwnd in WINDOWS.with(|windows| windows.borrow().clone()) {
             let _ = InvalidateRect(Some(hwnd), None, false);
         }
@@ -594,6 +603,13 @@ unsafe fn window_proc_inner(
             }
             LRESULT(0)
         }
+        WM_TIMER if wp.0 == FILE_STATUS_TIMER => {
+            if window.view.borrow_mut().expire_file_status() {
+                let _ = KillTimer(Some(hwnd), FILE_STATUS_TIMER);
+                window.refresh_list(hwnd);
+            }
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == LOADING_TIMER => {
             if window.view.borrow_mut().loading_timeout(hwnd) {
                 window.refresh_list(hwnd);
@@ -641,6 +657,12 @@ unsafe fn window_proc_inner(
 }
 
 impl Window {
+    unsafe fn show_file_status(&self, hwnd: HWND, text: String) {
+        self.view.borrow_mut().file_status = Some((text, Instant::now() + FILE_STATUS_TIME));
+        SetTimer(Some(hwnd), FILE_STATUS_TIMER, FILE_STATUS_TIME.as_millis() as u32, None);
+        self.refresh_list(hwnd);
+    }
+
     unsafe fn update_path(&self, hwnd: HWND) {
         let title = self.view.borrow().title();
         self.last_click.take();
