@@ -24,6 +24,19 @@ pub fn run(job: impl FnOnce(HWND) + Send + 'static) {
     let _ = unsafe { PostMessageW(Some(HWND(owner as *mut _)), WM_RUN, WPARAM(0), LPARAM(0)) };
 }
 
+/// 期限付きの見本読み込みなど, 通常の右クリック処理から隔離して1回だけ実行する.
+pub fn run_isolated(job: impl FnOnce(HWND) + Send + 'static) {
+    let _ = std::thread::Builder::new().name("tana-shell-sample".into()).spawn(move || unsafe {
+        if OleInitialize(None).is_ok() {
+            if let Ok(hwnd) = create_owner() {
+                job(hwnd);
+                let _ = DestroyWindow(hwnd);
+            }
+            OleUninitialize();
+        }
+    });
+}
+
 fn start() -> Option<usize> {
     // 初回にこの答えを待つのは設定を読むスレッドだけ.
     let (ready, result) = mpsc::channel();

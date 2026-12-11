@@ -5,9 +5,10 @@ use super::operation_windows::{draw_colored_button, message_state, paint_window,
 use super::paint::{draw_text, fill, font};
 use super::theme::pal;
 use super::{dark, diag, util, window_of};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use tana_core::favorites::display_name;
+use tana_core::i18n::{tr, Lang};
 use tana_core::placement::scale;
 use windows::core::{w, Error, PCWSTR, Result};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -31,12 +32,13 @@ const HEIGHT: i32 = 128;
 
 struct Confirm {
     owner: HWND,
-    pane: HWND,
     previous_focus: HWND,
     blocked: Cell<bool>,
     answered: Cell<bool>,
-    path: String,
     heading: String,
+    detail: &'static str,
+    lang: Option<Lang>,
+    answer: RefCell<Option<Box<dyn FnOnce(bool)>>>,
     dpi: u32,
     font: HFONT,
     heading_font: HFONT,
@@ -68,6 +70,27 @@ pub unsafe fn register(instance: HINSTANCE) -> Result<()> {
 
 /// `owner`の上に出す. 答えは`owner`の`remove_answered`に返す.
 pub unsafe fn show(owner: HWND, pane: HWND, path: String) -> Result<()> {
+    let heading = format!("Remove {} from Favorites?", display_name(&path));
+    show_confirm(owner, heading, "The folder itself is not deleted.", None, Some(path.clone()), move |remove| {
+        if let Some(window) = window_of(pane) {
+            window.remove_answered(pane, &path, remove);
+        }
+    })
+}
+
+pub unsafe fn show_settings(owner: HWND, name: &str, favorite: bool, answer: impl FnOnce(bool) + 'static) -> Result<()> {
+    let (heading, detail) = if favorite {
+        (format!("Remove {name} from Favorites?"), "The folder itself is not deleted.")
+    } else {
+        (format!("Remove {name} from the right-click menu?"), "Tana stops showing this item. Windows keeps it.")
+    };
+    show_confirm(owner, heading, detail, Some(super::favorites::lang()), None, answer)
+}
+
+unsafe fn show_confirm(
+    owner: HWND, heading: String, detail: &'static str, lang: Option<Lang>, log_path: Option<String>,
+    answer: impl FnOnce(bool) + 'static,
+) -> Result<()> {
     let instance = HINSTANCE(GetModuleHandleW(None)?.0);
     let dpi = match GetDpiForWindow(owner) {
         0 => 96,
@@ -90,29 +113,30 @@ pub unsafe fn show(owner: HWND, pane: HWND, path: String) -> Result<()> {
         .clamp(work.top, (work.bottom - height).max(work.top));
 
     let normal = font(dpi);
-    let mut heading = LOGFONTW::default();
-    let _ = GetObjectW(normal.into(), std::mem::size_of::<LOGFONTW>() as i32, Some(std::ptr::from_mut(&mut heading).cast()));
-    heading.lfHeight = -s(16);
-    heading.lfWeight = FW_BOLD.0 as i32;
+    let mut heading_font = LOGFONTW::default();
+    let _ = GetObjectW(normal.into(), std::mem::size_of::<LOGFONTW>() as i32, Some(std::ptr::from_mut(&mut heading_font).cast()));
+    heading_font.lfHeight = -s(16);
+    heading_font.lfWeight = FW_BOLD.0 as i32;
     let previous_focus = GetFocus();
     let was_active = GetForegroundWindow() == owner;
     let state = Rc::new(Confirm {
         owner,
-        pane,
         previous_focus,
         blocked: Cell::new(false),
         answered: Cell::new(false),
-        heading: format!("Remove {} from Favorites?", display_name(&path)),
-        path,
+        heading,
+        detail,
+        lang,
+        answer: RefCell::new(Some(Box::new(answer))),
         dpi,
         font: normal,
-        heading_font: CreateFontIndirectW(&heading),
+        heading_font: CreateFontIndirectW(&heading_font),
         buttons: Cell::default(),
     });
     let hwnd = CreateWindowExW(
         WS_EX_DLGMODALFRAME,
         CLASS,
-        w!("Tana"),
+        PCWSTR(util::wide_os(tr(lang.unwrap_or(Lang::En), "Tana").as_ref()).as_ptr()),
         STYLE,
         x,
         y,
@@ -140,10 +164,9 @@ pub unsafe fn show(owner: HWND, pane: HWND, path: String) -> Result<()> {
         format!("{},{},{},{}", rc.left, rc.top, rc.right, rc.bottom)
     };
     let buttons = state.buttons.get();
-    diag::log(&format!(
-        "dialog: fav-remove {} cancel={} remove={}",
-        state.path, place(buttons[CANCEL]), place(buttons[REMOVE]),
-    ));
+    if let Some(path) = log_path {
+        diag::log(&format!("dialog: fav-remove {path} cancel={} remove={}", place(buttons[CANCEL]), place(buttons[REMOVE])));
+    }
     Ok(())
 }
 
@@ -157,7 +180,7 @@ unsafe fn add_buttons(hwnd: HWND, instance: HINSTANCE, state: &Confirm) -> Resul
     let lefts = [remove_left - s(8) - width, remove_left];
     let mut buttons = [HWND::default(); 2];
     for (index, label) in LABELS.iter().enumerate() {
-        let text = util::wide_os(label.as_ref());
+        let text = util::wide_os(tr(state.lang.unwrap_or(Lang::En), label).as_ref());
         buttons[index] = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             w!("BUTTON"),
@@ -197,8 +220,8 @@ unsafe fn finish(hwnd: HWND, state: &Confirm, remove: bool) {
             let _ = SetFocus(Some(state.owner));
         }
     }
-    if let Some(window) = window_of(state.pane) {
-        window.remove_answered(state.pane, &state.path, remove);
+    if let Some(answer) = state.answer.take() {
+        answer(remove);
     }
 }
 
@@ -253,7 +276,7 @@ unsafe fn confirm_message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_SETFOCUS => {
             let _ = SetFocus(Some(state.buttons.get()[CANCEL]));
         }
-        WM_SETTINGCHANGE | WM_THEMECHANGED => {
+        WM_SETTINGCHANGE | WM_THEMECHANGED | super::theme::WM_APPLY_THEME => {
             super::theme::update_from_windows();
             dark::apply(hwnd);
             let _ = InvalidateRect(Some(hwnd), None, false);
@@ -278,7 +301,8 @@ unsafe fn confirm_message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 };
                 let old = SelectObject(item.hDC, state.font.into());
                 let _ = SetBkMode(item.hDC, TRANSPARENT);
-                draw_colored_button(item.hDC, item.rcItem, label, bg, text, edge, focused, state.dpi);
+                let label = tr(dialog_lang(&state), label);
+                draw_colored_button(item.hDC, item.rcItem, &label, bg, text, edge, focused, state.dpi);
                 SelectObject(item.hDC, old);
                 return LRESULT(1);
             }
@@ -296,8 +320,8 @@ unsafe fn confirm_message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             unblock(&state);
             // 答えずに壊れた(操作した窓が閉じたなど)ときは, 外さなかったことにする.
             if !state.answered.replace(true) {
-                if let Some(window) = window_of(state.pane) {
-                    window.remove_answered(state.pane, &state.path, false);
+                if let Some(answer) = state.answer.take() {
+                    answer(false);
                 }
             }
         }
@@ -312,9 +336,33 @@ unsafe fn draw(hdc: HDC, client: RECT, state: &Confirm) {
     fill(hdc, &client, c.bg);
     let inset = s(18);
     let old = SelectObject(hdc, state.heading_font.into());
-    draw_text(hdc, &state.heading, c.text,
+    let lang = dialog_lang(state);
+    draw_text(hdc, &tr(lang, &state.heading), c.text,
         RECT { left: inset, top: s(12), right: client.right - inset, bottom: s(40) }, DT_END_ELLIPSIS);
     SelectObject(hdc, old);
-    draw_text(hdc, "The folder itself is not deleted.", c.text_secondary,
+    draw_text(hdc, &tr(lang, state.detail), c.text_secondary,
         RECT { left: inset, top: s(46), right: client.right - inset, bottom: s(70) }, DT_END_ELLIPSIS);
+}
+
+fn dialog_lang(state: &Confirm) -> Lang {
+    state.lang.map_or(Lang::En, |_| super::favorites::lang())
+}
+
+pub unsafe fn refresh_language(owner: HWND) {
+    let hwnd = GetLastActivePopup(owner);
+    let mut class = [0u16; 32];
+    let len = GetClassNameW(hwnd, &mut class).max(0) as usize;
+    if &class[..len] != CLASS.as_wide() {
+        return;
+    }
+    let Some(state) = window_state::<Confirm>(hwnd) else { return };
+    let lang = dialog_lang(&state);
+    let text = util::wide_os(tr(lang, "Tana").as_ref());
+    let _ = SetWindowTextW(hwnd, PCWSTR(text.as_ptr()));
+    for (button, label) in state.buttons.get().into_iter().zip(LABELS) {
+        let text = util::wide_os(tr(lang, label).as_ref());
+        let _ = SetWindowTextW(button, PCWSTR(text.as_ptr()));
+        let _ = InvalidateRect(Some(button), None, false);
+    }
+    let _ = InvalidateRect(Some(hwnd), None, false);
 }

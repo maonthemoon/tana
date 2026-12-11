@@ -1,8 +1,19 @@
-//! ライトとダークの色. Windowsの「既定のアプリモード」に合わせる(F76).
+//! ライトとダークの色. 自動のときはWindowsの「既定のアプリモード」に合わせる(F76).
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
-use windows::core::w;
+use tana_core::config::Theme;
+use windows::core::{w, BOOL};
+use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, SendMessageW, WM_APP};
+
+pub const WM_APPLY_THEME: u32 = WM_APP + 17;
+
+thread_local! {
+    static SETTING: Cell<Theme> = const { Cell::new(Theme::Auto) };
+}
 
 pub struct Palette {
     pub bg: u32,
@@ -57,8 +68,41 @@ pub fn is_dark() -> bool {
     DARK_ON.load(Ordering::Relaxed)
 }
 
+pub fn set(setting: Theme) {
+    SETTING.set(setting);
+    let dark = match setting {
+        Theme::Auto => windows_dark(),
+        Theme::Light => false,
+        Theme::Dark => true,
+    };
+    DARK_ON.store(dark, Ordering::Relaxed);
+    apply();
+}
+
 /// Windowsの「既定のアプリモード」を読み直す. 変わったらtrue.
 pub fn update_from_windows() -> bool {
+    if SETTING.get() != Theme::Auto {
+        return false;
+    }
+    let dark = windows_dark();
+    let changed = DARK_ON.swap(dark, Ordering::Relaxed) != dark;
+    if changed {
+        apply();
+    }
+    changed
+}
+
+fn apply() {
+    unsafe extern "system" fn notify(hwnd: HWND, _: LPARAM) -> BOOL {
+        SendMessageW(hwnd, WM_APPLY_THEME, None, None);
+        true.into()
+    }
+    super::dark::apply_menu();
+    unsafe { let _ = EnumThreadWindows(GetCurrentThreadId(), Some(notify), LPARAM(0)); }
+    super::context_menu::log_menu(if is_dark() { "theme: dark" } else { "theme: light" }.into());
+}
+
+fn windows_dark() -> bool {
     let mut light = 1u32;
     let mut size = std::mem::size_of_val(&light) as u32;
     let result = unsafe {
@@ -72,6 +116,5 @@ pub fn update_from_windows() -> bool {
             Some(&mut size),
         )
     };
-    let dark = result.is_ok() && light == 0;
-    DARK_ON.swap(dark, Ordering::Relaxed) != dark
+    result.is_ok() && light == 0
 }

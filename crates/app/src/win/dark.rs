@@ -4,7 +4,7 @@ use super::theme::{is_dark, pal};
 use super::util::rgb;
 use std::cell::Cell;
 use std::sync::OnceLock;
-use windows::core::{s, w, BOOL, PCSTR};
+use windows::core::{s, w, BOOL, PCSTR, PCWSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -13,25 +13,40 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Graphics::Gdi::{
     RedrawWindow, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE,
 };
-use windows::Win32::System::LibraryLoader::{
-    GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
-};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+use windows::Win32::UI::Controls::SetWindowTheme;
+use windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
 
 type AppMode = unsafe extern "system" fn(i32) -> i32;
 type FlushMenus = unsafe extern "system" fn();
-static MENU_API: OnceLock<Option<(AppMode, Option<FlushMenus>)>> = OnceLock::new();
+type AllowWindow = unsafe extern "system" fn(HWND, BOOL) -> BOOL;
+
+struct ThemeApi {
+    menu: Option<AppMode>,
+    flush: Option<FlushMenus>,
+    allow_window: Option<AllowWindow>,
+    has_app_mode: bool,
+}
+
+static API: OnceLock<Option<ThemeApi>> = OnceLock::new();
 
 /// メニューを開く前に, 裏のスレッドでuxthemeを読み込む.
 pub fn prepare_menu() {
-    MENU_API.get_or_init(|| unsafe {
-        if build_number()? < 17763 {
+    API.get_or_init(|| unsafe {
+        let build = build_number()?;
+        if build < 17763 {
             return None;
         }
-        let module = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+        // SetWindowThemeを静的にインポートしているので, DLLは起動時に読み込まれている.
+        let module = GetModuleHandleW(w!("uxtheme.dll")).ok()?;
         let get = |ordinal: usize| GetProcAddress(module, PCSTR(ordinal as *const u8));
-        Some((std::mem::transmute::<_, AppMode>(get(135)?),
-            get(136).map(|f| std::mem::transmute::<_, FlushMenus>(f))))
+        Some(ThemeApi {
+            menu: get(135).map(|f| std::mem::transmute::<_, AppMode>(f)),
+            flush: get(136).map(|f| std::mem::transmute::<_, FlushMenus>(f)),
+            allow_window: get(133).map(|f| std::mem::transmute::<_, AllowWindow>(f)),
+            has_app_mode: build >= 18362,
+        })
     });
 }
 
@@ -40,16 +55,37 @@ pub fn apply_menu() {
     thread_local! {
         static MODE: Cell<Option<bool>> = const { Cell::new(None) };
     }
-    let Some(Some((set_mode, flush))) = MENU_API.get() else { return };
+    let Some(Some(api)) = API.get() else { return };
     let dark = is_dark();
     if MODE.replace(Some(dark)) != Some(dark) {
         unsafe {
-            // 1809は真偽値, 1903以降はSetPreferredAppMode. 0と2は両方で使える.
-            set_mode(if dark { 2 } else { 0 });
-            if let Some(flush) = flush {
+            if let Some(set_mode) = api.menu {
+                // 1809は真偽値, 1903以降はForceDark(2) / ForceLight(3).
+                let mode = if api.has_app_mode { if dark { 2 } else { 3 } } else { i32::from(dark) };
+                set_mode(mode);
+            }
+            if let Some(flush) = api.flush {
                 flush();
             }
         }
+    }
+}
+
+/// hikidashiの`apply_control`と同じテーマを標準コントロールに付ける.
+pub(super) fn apply_control(hwnd: HWND) {
+    let mut class = [0u16; 32];
+    let len = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    let dark_name = match String::from_utf16_lossy(&class[..len]).as_str() {
+        "Edit" | "ComboBox" => w!("DarkMode_CFD"),
+        "ListBox" | "ComboLBox" => w!("DarkMode_Explorer"),
+        _ => return,
+    };
+    let dark = is_dark();
+    unsafe {
+        if let Some(allow) = API.get().and_then(Option::as_ref).and_then(|api| api.allow_window) {
+            let _ = allow(hwnd, BOOL(dark as i32));
+        }
+        let _ = SetWindowTheme(hwnd, if dark { dark_name } else { PCWSTR::null() }, PCWSTR::null());
     }
 }
 

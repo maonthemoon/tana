@@ -27,6 +27,7 @@ mod panes;
 mod pocket;
 mod read_folder;
 mod rename_ui;
+mod settings;
 mod single_instance;
 mod theme;
 mod tray;
@@ -128,6 +129,7 @@ pub struct Opening {
 pub enum LaunchRequest {
     Open(Opening),
     Pocket(Vec<PathBuf>),
+    Settings,
 }
 
 impl Drop for Window {
@@ -190,10 +192,12 @@ unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Laun
         return Err(Error::from_thread());
     }
 
-    theme::update_from_windows();
+    dark::prepare_menu();
+    theme::set(tana_core::config::Theme::Auto);
     operation_windows::register(instance)?;
     favorites_ui::register(instance)?;
     fav_dialog::register(instance)?;
+    settings::register(instance)?;
     let (requests, incoming) = std::sync::mpsc::channel();
     let tray = tray::Tray::new(instance, incoming)?;
     file_ui::initialize(tray.hwnd).map_err(Error::from)?;
@@ -202,14 +206,27 @@ unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Laun
     favorites::start(tray.hwnd);
     handover::serve(primary, tray.hwnd, requests)?;
     ui_watch::start();
-    handle_launch(request)?;
+    let startup_error = Rc::new(Cell::new(None));
+    match request {
+        LaunchRequest::Open(_) => {
+            let startup_error = startup_error.clone();
+            favorites::after_reload(move || {
+                if let Err(error) = handle_launch(request) {
+                    startup_error.set(Some(error));
+                    PostQuitMessage(1);
+                }
+            });
+        }
+        _ => handle_launch(request)?,
+    }
     dict::start(tray.hwnd);
     let result = message_loop();
     let windows = WINDOWS.with(|windows| windows.borrow().clone());
     for hwnd in windows {
         let _ = DestroyWindow(hwnd);
     }
-    result
+    settings::close();
+    startup_error.take().map_or(result, Err)
 }
 
 fn launch_target(launch: &handover::Launch) -> Result<Opening> {
@@ -247,6 +264,7 @@ fn full_path(path: &std::path::Path) -> Result<PathBuf> {
 fn launch_request(launch: &handover::Launch) -> Result<LaunchRequest> {
     match command_from_args(&launch.args, &launch.cwd) {
         Command::Pocket(paths) => Ok(LaunchRequest::Pocket(paths)),
+        Command::Settings => Ok(LaunchRequest::Settings),
         _ => launch_target(launch).map(LaunchRequest::Open),
     }
 }
@@ -260,6 +278,10 @@ fn forwarded_target(launch: handover::Launch) -> Result<LaunchRequest> {
 fn handle_launch(request: LaunchRequest) -> Result<()> {
     match request {
         LaunchRequest::Open(opening) => open_target(opening),
+        LaunchRequest::Settings => {
+            settings::open();
+            Ok(())
+        }
         LaunchRequest::Pocket(paths) => {
             pocket::import(paths);
             Ok(())
@@ -379,6 +401,7 @@ unsafe fn message_loop() -> Result<()> {
         }
         if rename_ui::handle_outside_click(&msg)
             || operation_windows::handle_key(&msg) || fav_dialog::handle_key(&msg)
+            || settings::handle_key(&msg)
             || handle_window_shortcut(&msg)
         {
             continue;
@@ -474,8 +497,23 @@ unsafe extern "system" fn field_proc(
 unsafe fn redraw_icons() {
     if icons::receive() {
         operation_windows::invalidate_icons();
+        settings::repaint();
         for hwnd in pane_handles() {
             let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+    }
+}
+
+fn config_changed(previous: &tana_core::config::Config, current: &tana_core::config::Config, applied: bool) {
+    if previous.theme != current.theme {
+        theme::set(current.theme);
+    }
+    unsafe { settings::config_changed(previous, current, applied) };
+    if previous.box_folder != current.box_folder || previous.box_data_folder != current.box_data_folder {
+        for hwnd in unsafe { pane_handles() } {
+            if let Some(window) = unsafe { window_of(hwnd) }.filter(|window| window.has_visible_folder()) {
+                window.view.borrow_mut().reread(hwnd, window.pane_id, false);
+            }
         }
     }
 }
@@ -656,7 +694,7 @@ unsafe fn window_proc_inner(
             window.refresh_list(hwnd);
             LRESULT(0)
         }
-        WM_SETTINGCHANGE | WM_THEMECHANGED => {
+        WM_SETTINGCHANGE | WM_THEMECHANGED | theme::WM_APPLY_THEME => {
             theme::update_from_windows();
             window.update_edit_brush();
             if window.parent.is_invalid() {

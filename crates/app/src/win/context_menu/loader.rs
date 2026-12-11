@@ -1,14 +1,11 @@
 //! 設定とクリップボードの確認を, 窓とシェル拡張から離して行う.
 
 use super::{shell, sta, WM_READY};
-use crate::win::{dark, diag};
-use std::fs;
-use std::io;
+use crate::win::{diag, favorites};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{mpsc, Arc, OnceLock};
-use std::time::{Instant, SystemTime};
-use tana_core::context_menu::windows_items;
+use std::time::Instant;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
 use windows::Win32::System::Ole::CF_HDROP;
@@ -25,9 +22,40 @@ pub struct Reply {
     pub ready: Instant,
 }
 
+/// 見本は名前だけを返す. STAの起動や見本の確認を画面のスレッドで待たない.
+pub fn sample(
+    path: PathBuf,
+    cancelled: Arc<AtomicBool>,
+    finish: impl FnOnce(PathBuf, Option<Vec<String>>) + Send + 'static,
+) {
+    let worker = std::thread::Builder::new().name("tana-menu-sample".into()).spawn(move || {
+        let path = std::path::absolute(&path).unwrap_or(path);
+        if cancelled.load(Relaxed) {
+            return;
+        }
+        if !path.is_file() {
+            finish(path, None);
+            return;
+        }
+        sta::run_isolated(move |owner| {
+            if cancelled.load(Relaxed) {
+                return;
+            }
+            let names = shell::sample_names(owner, path.clone()).ok();
+            if !cancelled.load(Relaxed) {
+                finish(path, names);
+            }
+        });
+    });
+    if let Err(error) = worker {
+        log(format!("error: settings sample: {error}"));
+    }
+}
+
 struct Request {
     folder: PathBuf,
     paths: Vec<PathBuf>,
+    windows: Vec<String>,
     cancelled: Arc<AtomicBool>,
     reply: ReplyTo,
 }
@@ -57,33 +85,31 @@ pub fn load(hwnd: HWND, pane: usize, folder: PathBuf, paths: Vec<PathBuf>, cance
     static WORKER: OnceLock<Option<mpsc::Sender<Request>>> = OnceLock::new();
     let (sender, receiver) = mpsc::channel();
     let reply = ReplyTo { hwnd: hwnd.0 as usize, pane, sender: Some(sender) };
-    if let Some(worker) = WORKER.get_or_init(start) {
-        let _ = worker.send(Request { folder, paths, cancelled, reply });
-    }
+    favorites::after_reload(move || {
+        if let Some(worker) = WORKER.get_or_init(start) {
+            let windows = favorites::config().context_menu_windows;
+            let _ = worker.send(Request { folder, paths, windows, cancelled, reply });
+        }
+    });
     receiver
 }
 
 fn start() -> Option<mpsc::Sender<Request>> {
     let (send, receive) = mpsc::channel::<Request>();
     std::thread::Builder::new().name("tana-menu-config".into()).spawn(move || {
-        dark::prepare_menu();
-        let mut config = Config::default();
-        for Request { folder, paths, cancelled, reply } in receive {
+        for Request { folder, paths, windows, cancelled, reply } in receive {
             if cancelled.load(Relaxed) {
                 continue;
             }
             if paths.is_empty() {
                 let paste = unsafe { IsClipboardFormatAvailable(CF_HDROP.0.into()) }.is_ok();
                 reply.send(Items::Background { paste });
-                config.reload();
                 continue;
             }
-            config.reload();
-            if config.windows.iter().all(|name| name.trim().is_empty()) {
+            if windows.iter().all(|name| name.trim().is_empty()) {
                 reply.send(Items::Own);
                 continue;
             }
-            let windows = config.windows.clone();
             sta::run(move |owner| {
                 if cancelled.load(Relaxed) {
                     return;
@@ -114,50 +140,5 @@ pub fn log(message: String) {
         Some(send)
     }) {
         let _ = log.send(message);
-    }
-}
-
-#[derive(Default)]
-struct Config {
-    modified: Option<SystemTime>,
-    windows: Vec<String>,
-}
-
-impl Config {
-    fn reload(&mut self) {
-        let Some(appdata) = std::env::var_os("APPDATA") else { return };
-        let path = PathBuf::from(appdata).join("Tana").join("config.toml");
-        let modified = match fs::metadata(&path).and_then(|meta| meta.modified()) {
-            Ok(modified) => modified,
-            Err(error) => {
-                *self = Self::default();
-                if error.kind() != io::ErrorKind::NotFound {
-                    diag::log(&format!("config: error {error}"));
-                }
-                return;
-            }
-        };
-        if self.modified == Some(modified) {
-            return;
-        }
-        self.windows = match fs::read_to_string(&path) {
-            Ok(text) => {
-                self.modified = Some(modified);
-                match windows_items(Some(&text)) {
-                    Ok(names) => names,
-                    Err(error) => {
-                        diag::log(&format!("config: error {}", error.to_string().replace(['\r', '\n'], " ")));
-                        Vec::new()
-                    }
-                }
-            }
-            Err(error) => {
-                if error.kind() != io::ErrorKind::NotFound {
-                    diag::log(&format!("config: error {error}"));
-                }
-                self.modified = None;
-                Vec::new()
-            }
-        };
     }
 }

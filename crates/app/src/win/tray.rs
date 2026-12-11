@@ -2,7 +2,8 @@
 
 use std::cell::Cell;
 use std::sync::mpsc::Receiver;
-use windows::core::{w, Error, Result};
+use tana_core::i18n::tr;
+use windows::core::{w, Error, PCWSTR, Result};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -13,6 +14,7 @@ const WM_TRAY: u32 = WM_APP + 2;
 const NIN_KEYSELECT: u32 = NIN_SELECT + 1;
 const NEW_WINDOW: i32 = 1;
 const EXIT: i32 = 2;
+const SETTINGS: i32 = 3;
 
 pub struct Tray {
     pub hwnd: HWND,
@@ -126,16 +128,33 @@ unsafe fn square_icon(instance: HINSTANCE) -> Result<HICON> {
     )
 }
 
-unsafe fn menu(hwnd: HWND) {
+unsafe fn request_menu(hwnd: HWND) {
     let mut point = POINT::default();
     if GetCursorPos(&mut point).is_err() {
         return;
     }
+    let _ = SetForegroundWindow(hwnd);
+    super::favorites::after_reload_timeout(Some(std::time::Duration::from_millis(300)), move || {
+        if IsWindow(Some(hwnd)).as_bool() {
+            menu(hwnd, point);
+        }
+    });
+}
+
+unsafe fn menu(hwnd: HWND, point: POINT) {
     let Ok(menu) = CreatePopupMenu() else {
         return;
     };
-    let command = if AppendMenuW(menu, MF_STRING, NEW_WINDOW as usize, w!("New window")).is_ok()
-        && AppendMenuW(menu, MF_STRING, EXIT as usize, w!("Exit")).is_ok()
+    let lang = super::favorites::lang();
+    let append = |id: i32, label| {
+        let label = super::util::wide_os(tr(lang, label).as_ref());
+        AppendMenuW(menu, MF_STRING, id as usize, PCWSTR(label.as_ptr())).is_ok()
+    };
+    super::dark::apply_menu();
+    let command = if append(NEW_WINDOW, "New window")
+        && append(SETTINGS, "Settings")
+        && AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()).is_ok()
+        && append(EXIT, "Exit")
     {
         let _ = SetForegroundWindow(hwnd);
         TrackPopupMenu(
@@ -156,6 +175,7 @@ unsafe fn menu(hwnd: HWND) {
     let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
     match command {
         NEW_WINDOW => super::open_default_window(),
+        SETTINGS => super::settings::open(),
         EXIT => PostQuitMessage(0),
         _ => {}
     }
@@ -181,8 +201,8 @@ unsafe fn window_proc_inner(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         WM_TRAY => {
             match super::util::loword(lp.0 as usize) as u32 {
                 WM_LBUTTONUP | NIN_SELECT | NIN_KEYSELECT => super::show_last_window(),
-                WM_CONTEXTMENU => menu(hwnd),
-                WM_RBUTTONUP if !state.version_four.get() => menu(hwnd),
+                WM_CONTEXTMENU => request_menu(hwnd),
+                WM_RBUTTONUP if !state.version_four.get() => request_menu(hwnd),
                 _ => {}
             }
         }
@@ -198,7 +218,9 @@ unsafe fn window_proc_inner(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         super::icons::WM_ICONS_READY => super::redraw_icons(),
         super::dict::WM_DICT_READY => super::refresh_filters(),
         super::favorites::WM_CONFIG_READY => super::favorites::receive(),
+        super::favorites::WM_CONFIG_TIMEOUT => super::favorites::config_timeout(wp.0),
         super::pocket::WM_POCKET_READY => super::pocket::receive(),
+        WM_SETTINGCHANGE | WM_THEMECHANGED => { super::theme::update_from_windows(); }
         WM_CLOSE => PostQuitMessage(0),
         WM_ENDSESSION if wp.0 != 0 => PostQuitMessage(0),
         WM_DESTROY => {

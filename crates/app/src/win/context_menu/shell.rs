@@ -138,13 +138,8 @@ impl Session {
 }
 
 pub fn build(owner: HWND, paths: &[PathBuf], folder: PathBuf, names: &[String]) -> Result<Option<Menu>> {
-    let context = context(owner, paths)?;
-    let popup = Popup::new()?;
-    let queried = unsafe { context.QueryContextMenu(popup.0, 0, FIRST, LAST, CMF_EXPLORE | CMF_ASYNCVERBSTATE) };
-    extpin::pin_loaded();
-    queried.ok()?;
-    let handler = Submenus { v3: context.cast().ok(), v2: context.cast().ok() };
-    let items = handler.read(popup.0, Some(names), 0);
+    let (context, popup, handler) = query(owner, paths)?;
+    let items = handler.read(popup.0, Some(names), 0, true);
     extpin::pin_loaded();
     if items.is_empty() {
         return Ok(None);
@@ -153,6 +148,27 @@ pub fn build(owner: HWND, paths: &[PathBuf], folder: PathBuf, names: &[String]) 
     NEXT_SESSION.set(id + 1);
     SESSIONS.with_borrow_mut(|sessions| sessions.insert(id, Session { context, _menu: popup, folder }));
     Ok(Some(Menu { id, items }))
+}
+
+pub fn sample_names(owner: HWND, path: PathBuf) -> Result<Vec<String>> {
+    let (_context, popup, handler) = query(owner, &[path])?;
+    // 設定の前方一致が対象にするのは最上位の名前. 見本では子のメニューまで開かない.
+    let items = handler.read(popup.0, None, 0, false);
+    let mut seen = std::collections::HashSet::new();
+    Ok(items.into_iter().filter_map(|item| match item {
+        Item::Command { label, .. } | Item::Submenu { label, .. } if seen.insert(label.to_lowercase()) => Some(label),
+        _ => None,
+    }).collect())
+}
+
+fn query(owner: HWND, paths: &[PathBuf]) -> Result<(IContextMenu, Popup, Submenus)> {
+    let context = context(owner, paths)?;
+    let popup = Popup::new()?;
+    let queried = unsafe { context.QueryContextMenu(popup.0, 0, FIRST, LAST, CMF_EXPLORE | CMF_ASYNCVERBSTATE) };
+    extpin::pin_loaded();
+    queried.ok()?;
+    let handler = Submenus { v3: context.cast().ok(), v2: context.cast().ok() };
+    Ok((context, popup, handler))
 }
 
 struct Submenus {
@@ -170,7 +186,7 @@ impl Submenus {
         }
     }
 
-    fn read(&self, menu: HMENU, names: Option<&[String]>, depth: u8) -> Vec<Item> {
+    fn read(&self, menu: HMENU, names: Option<&[String]>, depth: u8, descend: bool) -> Vec<Item> {
         // 拡張が同じメニューを子として返しても, 再帰が止まるようにする.
         if depth == 16 {
             return Vec::new();
@@ -208,11 +224,16 @@ impl Submenus {
             };
             let state = info.fState;
             let item = if !info.hSubMenu.is_invalid() {
-                unsafe { self.initialize(info.hSubMenu, pos) };
-                let children = self.read(info.hSubMenu, None, depth + 1);
-                if children.is_empty() {
-                    continue;
-                }
+                let children = if descend {
+                    unsafe { self.initialize(info.hSubMenu, pos) };
+                    let children = self.read(info.hSubMenu, None, depth + 1, true);
+                    if children.is_empty() {
+                        continue;
+                    }
+                    children
+                } else {
+                    Vec::new()
+                };
                 Item::Submenu { label, items: children, state }
             } else if (FIRST..=LAST).contains(&info.wID) {
                 Item::Command { label, id: info.wID, state }

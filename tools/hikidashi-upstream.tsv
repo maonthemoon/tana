@@ -1,7 +1,7 @@
 # hikidashiから写したファイル(F79, F81). tools/check-hikidashi.sh が読む. 区切りはタブ.
 # 棚のパス	hikidashiのパス	見たmainのcommit	見たwip/v1のcommit	メモ
 crates/app/src/win/theme.rs	crates/app/src/win/theme.rs	90eb73807021	6b6c58f31f0f	ライトとダークの色, Windowsの設定
-crates/app/src/win/dark.rs	crates/app/src/win/dark.rs	96bf0e44cc24	bc90a698bb57	タイトルバーと標準メニューの色
+crates/app/src/win/dark.rs	crates/app/src/win/dark.rs	01e584e960c5	863d3271bb6e	タイトルバー, 標準メニュー, 標準コントロールの色(06beed9のapply_control)
 crates/app/src/win/paint.rs	crates/app/src/win/paint.rs	9268503b5373	bc90a698bb57	GDIのフォント, 塗り, 文字描画
 crates/app/src/win/util.rs	crates/app/src/win/util.rs	90eb73807021	6b6c58f31f0f	UTF-16, 色と値の変換
 crates/app/src/win/diag.rs	crates/app/src/win/diag.rs	90eb73807021	6b6c58f31f0f	Windowsの例外ログ
@@ -12,3 +12,9 @@ crates/app/src/win/dict.rs	crates/app/src/win/dict.rs	90eb73807021	6b6c58f31f0f	
 crates/core/src/box_folder.rs	crates/app/src/win/indexer.rs	90eb73807021	6b6c58f31f0f	Box Driveの根の設定を読む
 crates/app/src/win/box_folder.rs	crates/app/src/win/indexer.rs	90eb73807021	6b6c58f31f0f	Box Driveの根の確認と索引の写し
 crates/app/src/win/ime_inline.rs	crates/app/src/win/ime_inline.rs	01e584e960c5	81e58beb7425	日本語入力の変換中の文字を入力欄の中に描く(K123. 棚のF106)
+crates/app/src/win/settings.rs	crates/app/src/win/settings.rs	01e584e960c5	863d3271bb6e	左の区分と反映の帯, DPIでの配置
+crates/app/src/win/settings.rs	crates/app/src/win/parts.rs	01e584e960c5	863d3271bb6e	GDIで角を丸く描く部品
+crates/app/src/win/settings/sample.rs	crates/app/src/win/settings.rs	01e584e960c5	863d3271bb6e	IFileOpenDialogでファイルとフォルダーを選ぶ
+crates/app/build.rs	crates/app/build.rs	01e584e960c5	863d3271bb6e	windresで設定の窓に必要なマニフェストを組み込む
+crates/app/tana.rc	crates/app/hikidashi.rc	01e584e960c5	863d3271bb6e	マニフェストのリソース
+crates/app/tana.manifest	crates/app/hikidashi.manifest	01e584e960c5	863d3271bb6e	Common Controls v6の宣言

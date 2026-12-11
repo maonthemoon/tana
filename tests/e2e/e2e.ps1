@@ -34,6 +34,8 @@ public static class TanaE2E
     [DllImport("user32.dll")]
     private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr window, System.Text.StringBuilder className, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam,
         IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
     [DllImport("user32.dll")]
@@ -132,6 +134,13 @@ public static class TanaE2E
         var info = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
         return thread != 0 && GetGUIThreadInfo(thread, ref info) && info.Active == window
             ? info.Focus : IntPtr.Zero;
+    }
+
+    public static string FocusedControlClass(IntPtr window)
+    {
+        var focus = FocusedControl(window);
+        var name = new System.Text.StringBuilder(64);
+        return focus != IntPtr.Zero && GetClassName(focus, name, name.Capacity) > 0 ? name.ToString() : "";
     }
 
     public static bool ContextMenuOpen(IntPtr window)
@@ -2039,6 +2048,122 @@ Invoke-Case "28 hikidashiからポケットへ受け取る" {
         @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaWindow" }).Count -eq 1 -and
         @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaTransferToast" }).Count -eq 0
     )
+} $reset
+
+Invoke-Case "29 設定" {
+    $fixture = Join-Path $env:TEMP "tana-e2e\settings-$PID"
+    $appData = Join-Path $fixture "appdata"
+    $configDir = Join-Path $appData "Tana"
+    New-Item -ItemType Directory -Force -Path $configDir -ErrorAction Stop | Out-Null
+    $config = Join-Path $configDir "config.toml"
+    $general = '[general]' + "`n" + 'language = "en"' + "`n"
+    [IO.File]::WriteAllText($config, $general + 'theme = "auto"')
+    $memo = Join-Path $fixture "memo.txt"
+    [IO.File]::WriteAllText($memo, "memo")
+    $settingsWindows = { Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaSettings" } }
+    $sampleWindows = { Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaWindowsItems" } }
+    $showPattern = $timePattern + 'settings: show\r?$'
+    $sectionPattern = $timePattern + 'settings: section '
+
+    $previousAppData = $env:APPDATA
+    try {
+        $env:APPDATA = $appData
+        $env:TANA_E2E = "1"
+        Start-App -Exe $Exe -ArgumentList @('--settings') -ReadyWhen { @(& $settingsWindows).Count -eq 1 } | Out-Null
+    } finally {
+        $env:APPDATA = $previousAppData
+    }
+    $opened = Wait-Until {
+        $lines = Get-CaseLog
+        $lines -cmatch $showPattern -and $lines -cmatch ($sectionPattern + 'General\r?$')
+    }
+    Check "29 --settingsで設定のGeneralを開く" $opened
+    if (-not $opened) { return }
+    $window = @(& $settingsWindows)[0]
+    $focused = Focus-TanaWindow $window
+    Check "29 設定の画面が前面にある" $focused
+    if (-not $focused) { return }
+    Save-Screen "29_settings_general" | Out-Null
+
+    foreach ($section in @('Favorites', 'Right-click', 'Box')) {
+        $offset = Get-LogEnd
+        [E2E]::Press($VK.Tab, $VK.Ctrl)
+        $changed = Wait-Until {
+            (Get-LogFrom $offset) -cmatch ($sectionPattern + [regex]::Escape($section) + '\r?$')
+        }
+        Check "29 Ctrl+Tabで${section}に切り替わる" $changed
+        if (-not $changed) { return }
+        Save-Screen "29_settings_$section" | Out-Null
+    }
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Tab, $VK.Ctrl, $VK.Shift)
+    $addPattern = $timePattern + 'settings: buttons add=(-?\d+),(-?\d+),(-?\d+),(-?\d+)\r?$'
+    $addReady = Wait-Until {
+        $lines = Get-LogFrom $offset
+        $lines -cmatch ($sectionPattern + 'Right-click\r?$') -and $lines -cmatch $addPattern
+    }
+    Check "29 Right-clickに戻ってAdd…の位置を取得する" $addReady
+    if (-not $addReady) { return }
+    $add = [regex]::Match((Get-LogFrom $offset), $addPattern)
+    $addX = [int](([int]$add.Groups[1].Value + [int]$add.Groups[3].Value) / 2)
+    $addY = [int](([int]$add.Groups[2].Value + [int]$add.Groups[4].Value) / 2)
+    [E2E]::Click($addX, $addY, $false)
+    $sampleReady = Wait-Until {
+        $dialogs = @(& $sampleWindows | Where-Object { $_.Foreground -and $_.Title -ceq "Add Windows items" })
+        $dialogs.Count -eq 1 -and [TanaE2E]::FocusedControlClass($dialogs[0].Handle) -ceq "Edit"
+    }
+    Check "29 Add…で見本のパスの欄にフォーカスが移る" $sampleReady
+    if (-not $sampleReady) { return }
+    $offset = Get-LogEnd
+    [E2E]::Type($memo)
+    [E2E]::Press($VK.Enter)
+    $read = Wait-Until {
+        (Get-LogFrom $offset) -cmatch ($timePattern + 'settings: sample ' + [regex]::Escape($memo) + ' items=[1-9]\d*\r?$')
+    }
+    Check "29 memo.txtのフルパスを入力してEnterでWindowsの項目を1件以上読む" $read
+    if (-not $read) { return }
+    Save-Screen "29_settings_sample" | Out-Null
+
+    [E2E]::Press($VK.Esc)
+    $sampleClosed = Wait-Until {
+        @(& $sampleWindows).Count -eq 0 -and @(& $settingsWindows | Where-Object { $_.Foreground }).Count -eq 1
+    }
+    Check "29 Escで見本の画面を閉じて設定に戻る" $sampleClosed
+    if (-not $sampleClosed) { return }
+    [E2E]::Press($VK.Esc)
+    $closed = Wait-Until { @(& $settingsWindows).Count -eq 0 }
+    Check "29 Escで設定を閉じても棚は動いている" ($closed -and -not $script:E2EProc.HasExited)
+    if (-not $closed -or $script:E2EProc.HasExited) { return }
+
+    [IO.File]::WriteAllText($config, $general + 'theme = "dark"')
+    $offset = Get-LogEnd
+    $second = Start-Process -FilePath (Resolve-Path $Exe).Path -ArgumentList @('--settings') -PassThru
+    $dark = Wait-Until {
+        $lines = Get-LogFrom $offset
+        $second.HasExited -and $second.ExitCode -eq 0 -and @(& $settingsWindows).Count -eq 1 -and
+        $lines -cmatch $showPattern -and $lines -cmatch ($sectionPattern + 'General\r?$') -and
+        $lines -cmatch ($timePattern + 'config: reload\r?$') -and $lines -cmatch ($timePattern + 'theme: dark\r?$')
+    }
+    Check "29 --settingsを再実行すると設定を読み直してダークテーマを当てる" $dark
+    if (-not $dark) { return }
+    $window = @(& $settingsWindows)[0]
+    $focused = Focus-TanaWindow $window
+    Check "29 再実行で開いたGeneralが前面にある" $focused
+    if (-not $focused) { return }
+    Save-Screen "29_settings_dark" | Out-Null
+
+    if ([TanaE2E]::FocusedControlClass($window.Handle) -cne "ComboBox") {
+        [E2E]::Press($VK.Tab)
+    }
+    $themeFocused = Wait-Until { [TanaE2E]::FocusedControlClass($window.Handle) -ceq "ComboBox" }
+    Check "29 Themeのコンボボックスにフォーカスを当てる" $themeFocused
+    if (-not $themeFocused) { return }
+    $offset = Get-LogEnd
+    [E2E]::Press(0x24) # Home
+    Check "29 HomeでThemeをSame as Windowsにする" (Wait-Until {
+        (Get-LogFrom $offset) -cmatch ($timePattern + 'settings: set theme=auto\r?$')
+    })
 } $reset
 
 Complete-E2E -Logs @($log, $pocketHandoverLog)

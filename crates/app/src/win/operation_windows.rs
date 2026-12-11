@@ -357,7 +357,7 @@ unsafe fn conflict_message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_SETFOCUS => {
             let _ = SetFocus(Some(state.buttons.get()[KEEP_BOTH]));
         }
-        WM_SETTINGCHANGE | WM_THEMECHANGED => {
+        WM_SETTINGCHANGE | WM_THEMECHANGED | super::theme::WM_APPLY_THEME => {
             super::theme::update_from_windows();
             dark::apply(hwnd);
             let _ = InvalidateRect(Some(hwnd), None, false);
@@ -593,7 +593,7 @@ unsafe fn toast_message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
     };
     match msg {
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
-        WM_SETTINGCHANGE | WM_THEMECHANGED => {
+        WM_SETTINGCHANGE | WM_THEMECHANGED | super::theme::WM_APPLY_THEME => {
             super::theme::update_from_windows();
             let _ = InvalidateRect(Some(hwnd), None, false);
         }

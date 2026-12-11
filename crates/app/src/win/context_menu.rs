@@ -7,6 +7,7 @@ mod sta;
 
 use super::{dark, log_open_result, open_window, util::wide_os, Window};
 use loader::{Items, Reply};
+pub(super) use loader::{log as log_menu, sample as sample_items};
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};

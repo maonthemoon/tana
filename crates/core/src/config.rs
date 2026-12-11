@@ -189,6 +189,41 @@ impl Config {
         self.unreadable
     }
 
+    /// 既に設定した前方一致に含まれる名前は飛ばし, 今回選んだ名前を選択順に足す.
+    pub fn add_windows_items(&mut self, names: Vec<String>) -> Vec<String> {
+        let mut added: Vec<String> = Vec::new();
+        for name in names {
+            if !name.trim().is_empty()
+                && crate::context_menu::windows_item_priority(&name, &self.context_menu_windows).is_none()
+                && !added.iter().any(|item| item == &name)
+            {
+                added.push(name);
+            }
+        }
+        self.context_menu_windows.extend(added.iter().cloned());
+        added
+    }
+
+    pub fn remove_windows_item(&mut self, name: &str) -> bool {
+        let Some(index) = self.context_menu_windows.iter().position(|item| item == name) else {
+            return false;
+        };
+        self.context_menu_windows.remove(index);
+        true
+    }
+
+    pub fn move_windows_item(&mut self, name: &str, up: bool) -> bool {
+        let Some(index) = self.context_menu_windows.iter().position(|item| item == name) else {
+            return false;
+        };
+        let next = if up { index.checked_sub(1) } else { Some(index + 1) };
+        let Some(next) = next.filter(|&next| next < self.context_menu_windows.len()) else {
+            return false;
+        };
+        self.context_menu_windows.swap(index, next);
+        true
+    }
+
     /// ファイル全体の文字. 知らない表とキーも書き戻す.
     pub fn to_toml(&self) -> String {
         let unknown = &self.unknown;
@@ -492,6 +527,21 @@ data_folder = ""
     fn duplicate_favorites_in_the_file_are_read_once() {
         let config = ok("[favorites]\nfolders = ['C:\\A', 'c:\\a\\', 'C:\\B']");
         assert_eq!(config.favorites, ["C:\\A", "C:\\B"]);
+    }
+
+    #[test]
+    fn editing_windows_items_preserves_selected_names_and_configured_order() {
+        let mut config = ok("[context_menu]\nwindows = ['Sensitivity', 'Share']");
+        assert_eq!(
+            config.add_windows_items(vec![
+                "sensitivity label".into(), "Open".into(), "Open with".into(), "Open with".into(),
+            ]),
+            ["Open", "Open with"],
+        );
+        assert!(config.move_windows_item("Open with", true));
+        assert!(!config.move_windows_item("Sensitivity", true));
+        assert!(config.remove_windows_item("Share"));
+        assert_eq!(ok(&config.to_toml()).context_menu_windows, ["Sensitivity", "Open with", "Open"]);
     }
 
     #[test]
