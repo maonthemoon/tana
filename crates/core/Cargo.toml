@@ -1,0 +1,10 @@
+[package]
+name = "tana-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Windowsに依存しない部分(並べ方, 絞り込み, パス, ポケットなど). Raspberry Piの cargo test で確かめる.
+[dependencies]
+# hikidashiのローマ字の照合, パスの解釈, Boxの索引(F45, F78). 公開のhikidashiのmainを読む
+hikidashi-core = { git = "https://github.com/maonthemoon/hikidashi", branch = "main" }
