@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>棚(Tana)の一覧の細部のモック</title>
-<meta name="claude:search" content="A clickable mock of a file manager window, used to choose details of the file list: default sort, how to switch and reverse sorting, where folders go, date format, what happens when another app adds a file, whether the filter stays after entering a folder, and what Backspace does.">
+<meta name="claude:search" content="A clickable mock of a file manager window, used to choose details of the file list. This round shows what happens when a synced cloud folder suddenly receives many files: whether they appear at once, and whether the selected row stays in place.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -119,27 +119,31 @@
   .mk-decided h2 { font-size: 17px; margin: 0 0 6px; }
   .mk-decided ul { margin: 0; padding-left: 1.3em; color: var(--pg-text2); font-size: 14px; }
   .caret { display: inline-block; width: 1.5px; height: 16px; background: var(--app-text); vertical-align: -3px; margin-left: 1px; }
+  .rows { position: relative; }
+  .rows .track { position: absolute; left: 0; right: 0; }
+  .row .who { font-size: 11px; color: var(--app-text3); margin-left: 8px; }
+  .gutter { position: absolute; left: 768px; top: 60px; width: 190px; font-size: 12px; color: #4a3a22; background: #fffaf2; border: 1px solid #e3c9a8; border-radius: 8px; padding: 8px 10px; line-height: 1.6; }
+  .gutter b { color: #8a4b1e; }
 </style>
 </head>
 <body>
 <main class="mk-page">
   <header class="mk-head">
-    <h1>棚(Tana)の一覧の細部(初版)</h1>
-    <p>実装に入る前に, まだ決めていない一覧の細部を8つの軸にしました. 並べ替え(場面0〜2), フォルダーの位置と日付の書き方(場面0), ほかのソフトがファイルを置いたとき(場面3, 4), 絞り込んでフォルダーに入ったとき(場面5, 6), <kbd>Backspace</kbd>(場面7, 8)です. 軸の欄でA/B/Cを押すと, その場面の画面が描き変わります. 回答のあと, 決まらなかった点と新しく出た点だけのモックを出し直し, 最後に通しのモックを出します. ファイル名と場所は架空です.</p>
+    <h1>棚(Tana)の一覧の細部(2回目: 大量に来たとき)</h1>
+    <p>初版の回答で, ほかのソフトが置いたファイルはすぐ一覧に出すと決めました(F90). 残ったのは, Boxの共有フォルダーのように, ほかの人の操作で一度に多くのファイルが来たときの扱いです. 決めるのは2つで, 一度に多く来たとき(場面3)と, 選んでいる行が画面の中で動くか(場面2, 3)です. 場面1で「議事録_1204」を選んで見ているところに, 場面2で1件, 場面3で同僚がまとめて置いた40件が届きます. ファイル名と人は架空です.</p>
   </header>
   <div id="mock"></div>
   <section class="mk-decided">
-    <h2>決まっていること(このモックの前提)</h2>
+    <h2>決まっていること(初版の回答. F85〜F92)</h2>
     <ul>
-      <li>並べ替えは名前順と更新日時順だけ. グループ分けはしない. 並べ方はすべてのフォルダーで同じ(F5).</li>
-      <li>列は名前, 更新日時, 大きさ(F63). 一覧で文字を打ち始めると絞り込みの欄が出る(F3). <kbd>Alt</kbd>+<kbd>↑</kbd> 上の階層, <kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> 戻る, 進む(F26).</li>
-      <li>ネットワーク上のフォルダーでは, Windowsからの変更の知らせを当てにせず, 棚で操作したあとに読み直す(rustyfilesと同じ). 軸6はローカルとBoxのフォルダーの話.</li>
+      <li>名前順が既定. 見出しのクリックと<kbd>Ctrl</kbd>+<kbd>S</kbd>で切り替え, 同じ見出しをもう一度押すと逆. フォルダーはいつも先. 日付は 12/11 11:30.</li>
+      <li>ほかのソフトが置いたファイルはすぐ一覧に出す(F90). 絞り込んでフォルダーに入ったら絞り込みを消す. 欄が空のときの<kbd>Backspace</kbd>は上の階層へ.</li>
     </ul>
-    <h2>案として置くこと(直しがなければこのまま決めます)</h2>
+    <h2>どの案でも作ること(画面には見えない部分)</h2>
     <ul>
-      <li>複数選択はエクスプローラーと同じ: <kbd>Shift</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd>, <kbd>Shift</kbd>+クリック, <kbd>Ctrl</kbd>+クリック, <kbd>Ctrl</kbd>+<kbd>A</kbd>. <kbd>Home</kbd>/<kbd>End</kbd>で先頭, 最後へ.</li>
-      <li>フォルダーで<kbd>Enter</kbd>かダブルクリックで中へ入る. 上の階層へ移ったら, 今までいたフォルダーを選んだ状態にする.</li>
-      <li>絞り込みの欄に文字があるときの<kbd>Backspace</kbd>は, 1文字消す(軸8は欄が空のとき). <kbd>Esc</kbd>で絞り込みを消す.</li>
+      <li>Windowsからの知らせは150msまとめてから一覧を直す. 一度に256件を超えたら, 1件ずつ直さずにフォルダーを読み直す(rustyfilesと同じ).</li>
+      <li>名前, 大きさ, 更新日時が変わらない知らせ(Boxが同期の状態の印を書き換えたときなど)では, 一覧を描き直さない.</li>
+      <li>Boxが実際にどれだけの知らせを出すかは確かめていない. 会社PCの本物のBoxで, ほかの人がファイルを置いたときに見る.</li>
     </ul>
   </section>
 </main>
@@ -150,147 +154,82 @@
   const { parts, esc } = Mock;
 
   const groups = [
-    { key: "sortdef", title: "1. 並べ替えの既定", scenes: [0], options: [
-      { value: "a", label: "A 名前順", note: "エクスプローラーと同じ. 名前が分かっているときに探しやすい." },
-      { value: "b", label: "B 更新日時の新しい順", note: "さっき保存したファイルが一番上に来る. ダウンロードの使い方に合う. 名前が分からないファイルが多いとき向き." },
+    { key: "burst", title: "1. 一度に多く来たとき", scenes: [2], options: [
+      { value: "a", label: "A そのまま全部すぐ出す", note: "初版のAのまま. 40件が一度に入る(1秒に1回までまとめて描く). 件数にかかわらず同じ動き." },
+      { value: "b", label: "B 多いときは帯で知らせる", note: "1回に20件を超えたら, 一覧はそのままで帯に「40 new items · F5」. 少ないときはすぐ出す(F90)." },
+      { value: "c", label: "C Boxのフォルダーは帯で知らせる", note: "Boxのフォルダーでは件数にかかわらず帯で知らせ, F5で入れる. ローカルのフォルダーはすぐ出す." },
     ] },
-    { key: "sortsw", title: "2. 並べ替えの切り替え方", scenes: [1], options: [
-      { value: "a", label: "A 列の見出しをクリック", note: "エクスプローラーと同じ. キーボードだけでは切り替えられない." },
-      { value: "b", label: "B 見出しのクリック＋Ctrl+S", note: "Ctrl+Sで名前順と更新日時順を行き来する. キーボードだけで済む. 保存のキーと同じ字なので, 間違えて押しても害はない." },
-    ] },
-    { key: "rev", title: "3. 逆の順", scenes: [2], options: [
-      { value: "a", label: "A 同じ見出しをもう一度押すと逆", note: "名前のZ→A, 更新日時の古い順も出せる. 押した回数で順が変わる." },
-      { value: "b", label: "B 逆の順は作らない", note: "名前はA→Z, 更新日時は新しい順に固定. 2回押しても変わらない. 古い順で探すときは一番下へ(End)." },
-    ] },
-    { key: "folders", title: "4. フォルダーの位置", scenes: [0, 1], options: [
-      { value: "a", label: "A いつもフォルダーが先", note: "エクスプローラーと同じ. 更新日時順でもフォルダーが上に固まる." },
-      { value: "b", label: "B 名前順のときだけ先", note: "更新日時順では, ファイルとフォルダーを混ぜて新しい順にする. さっき作ったフォルダーも上に来る." },
-      { value: "c", label: "C いつも混ぜる", note: "名前順でもフォルダーとファイルを混ぜる. フォルダーを探すときは目で探す." },
-    ] },
-    { key: "date", title: "5. 更新日時の書き方", scenes: [0], options: [
-      { value: "a", label: "A 12/11 11:30", note: "今年は年を省く. 去年より前は 2025/11/20 のように年を付ける. 列が狭くて済む." },
-      { value: "b", label: "B 2026-12-11 11:30", note: "いつも年まで出す. 列が広くなり, 名前の幅が減る." },
-      { value: "c", label: "C 今日は時刻だけ", note: "今日は 11:30, 昨日は Yesterday, それより前は 12/06. 新しいファイルが目で分かる." },
-    ] },
-    { key: "ext", title: "6. ほかのソフトがファイルを置いたとき", scenes: [3, 4], options: [
-      { value: "a", label: "A すぐ一覧に出す", note: "置かれた行が少し光って入る. F5は要らない. 見ている途中で行がずれることがある." },
-      { value: "b", label: "B 下の帯で知らせる", note: "一覧はそのままで, 帯に「1 new item · F5」. F5で入れる. 行はずれない." },
-      { value: "c", label: "C F5を押すまで変えない", note: "何も出ない. 新しいファイルがあるかは, F5を押すまで分からない." },
-    ] },
-    { key: "filt", title: "7. 絞り込んでフォルダーに入ったとき", scenes: [6], options: [
-      { value: "a", label: "A 絞り込みを消す", note: "入ったフォルダーの中身を全部出す. エクスプローラーの検索から入ったときと同じ." },
-      { value: "b", label: "B 絞り込みを残す", note: "入った先でも同じ文字で絞る. 同じ名前を順にたどるとき向き. 合うものがないと空になる(Escで消す)." },
-    ] },
-    { key: "bs", title: "8. Backspace(絞り込みの欄が空のとき)", scenes: [8], options: [
-      { value: "a", label: "A 上の階層へ", note: "Alt+↑と同じ. 片手で上へたどれる. 古いエクスプローラー(XP)と同じ." },
-      { value: "b", label: "B 戻る", note: "Alt+←と同じ. 今のエクスプローラーと同じ. パスを貼って移った後なら, 貼る前の場所へ戻る." },
-      { value: "c", label: "C 何もしない", note: "間違えて押しても動かない. 上へはAlt+↑, 戻るはAlt+←." },
+    { key: "keep", title: "2. 選んでいる行の画面の中の位置", scenes: [1, 2], options: [
+      { value: "a", label: "A 動かさない", note: "選んでいる行が画面の同じ高さに残る. 上に入った行の分, 一覧の上の方が見えなくなる(スクロールすれば見える)." },
+      { value: "b", label: "B 下へずれる", note: "エクスプローラーと同じ. 一覧の先頭はそのままで, 上に入った分だけ選んでいる行が下へずれる. 多いと画面の外へ出る." },
     ] },
   ];
 
-  const F = (n, t, d, s) => ({ n, t, d, s });
+  const F = (n, t, d, s, who) => ({ n, t, d, s, who });
   const ICON = { fd: "", xl: "X", pp: "P", pdf: "PDF", img: "▲", doc: "W" };
-  const DL = [
-    F("参考", "fd", "2026-12-02T09:00", ""),
-    F("旧資料", "fd", "2025-11-20T08:15", ""),
-    F("作業_1211", "fd", "2026-12-11T10:05", ""),
-    F("見積_ALPHA社_v3.xlsx", "xl", "2026-12-06T17:12", "86 KB"),
-    F("報告資料_12月.pptx", "pp", "2026-12-10T18:05", "38.1 MB"),
-    F("測定結果_EVT_ch3.pdf", "pdf", "2026-12-11T09:40", "2.4 MB"),
-    F("グラフ_ch3.png", "img", "2026-12-11T11:30", "412 KB"),
-    F("議事録_定例.docx", "doc", "2026-12-09T10:00", "64 KB"),
-    F("試験データ_全数.xlsx", "xl", "2025-10-31T15:20", "12.6 MB"),
+  const BASE = [
+    F("旧議事録", "fd", "2026-10-01T09:00", ""),
+    F("定例_資料_1120.pptx", "pp", "2026-11-20T10:00", "8.1 MB"),
+    F("定例_資料_1127.pptx", "pp", "2026-11-27T10:00", "7.4 MB"),
+    F("定例_資料_1204.pptx", "pp", "2026-12-04T10:00", "9.0 MB"),
+    F("議事録_1120.docx", "doc", "2026-11-20T12:00", "52 KB"),
+    F("議事録_1127.docx", "doc", "2026-11-27T12:00", "48 KB"),
+    F("議事録_1204.docx", "doc", "2026-12-04T12:00", "61 KB"),
+    F("宿題一覧.xlsx", "xl", "2026-12-04T13:30", "33 KB"),
   ];
-  const NEWF = F("仕様書_rev2.pdf", "pdf", "2026-12-11T13:04", "1.1 MB");
-  const SANKO = [F("規格_抜粋.pdf", "pdf", "2026-12-02T09:00", "880 KB"), F("過去の報告_2025.pptx", "pp", "2025-12-12T16:40", "22.3 MB"), F("用語集.xlsx", "xl", "2026-11-28T13:10", "45 KB")];
-  const HOUKOKU = [F("報告資料_12月.pptx", "pp", "2026-12-10T18:05", "38.1 MB"), F("グラフ_元データ.xlsx", "xl", "2026-12-08T12:10", "1.9 MB")];
-  const PROJ = [F("報告_12月", "fd", "2026-12-10T18:05", ""), F("見積", "fd", "2026-12-06T17:12", ""), F("定例資料", "fd", "2026-12-09T10:00", "")];
-  const PLACES = { dl: ["Downloads"], sanko: ["Downloads", "参考"], houkoku: ["Box", "ProjectA", "報告_12月"], proj: ["Box", "ProjectA"] };
-  const ROWS = { dl: DL, sanko: SANKO, houkoku: HOUKOKU, proj: PROJ };
+  const ONE = F("議事録_1211_速報.docx", "doc", "2026-12-11T13:04", "21 KB", "Sato");
+  const MANY = Array.from({ length: 40 }, (_, i) => F(`写真_${String(i + 1).padStart(2, "0")}.png`, "img", "2026-12-11T13:05", `${(1.1 + (i % 7) * 0.3).toFixed(1)} MB`, "Suzuki"));
+  const SEL = "議事録_1204.docx";
+  const H = 28, VIS = 11;
 
-  const initial = () => ({ step: 0, place: "dl", sort: null, rev: false, sel: "", key: "", click: "", filter: "", extra: [], fresh: "", banner: "", toast: false, status: "" });
-  const defSort = (c) => (c.sortdef === "a" ? "name" : "date");
-  const other = (k) => (k === "name" ? "date" : "name");
+  const initial = () => ({ step: 0, rows: BASE.slice(), fresh: [], banner: "", key: "", top: 0 });
   const steps = [
-    { caption: "<strong>単独で起動すると, Downloadsが開く(F72).</strong> 並べ方, フォルダーの位置, 日付の書き方が案で違う. 今は 12/11 13:05.",
-      apply(S, c) { S.step = 0; S.sort = defSort(c); } },
-    { caption: "<strong>並べ方を, もう一方(名前順と更新日時順)に切り替える.</strong>",
-      apply(S, c) { S.step = 1; S.sort = other(defSort(c)); if (c.sortsw === "b") S.key = "Ctrl+S"; else S.click = S.sort; } },
-    { caption: "<strong>同じ見出しを, もう一度押す.</strong>",
-      apply(S, c) { S.step = 2; S.key = ""; S.click = S.sort; if (c.rev === "a") S.rev = true; else S.status = "Sorted by " + (S.sort === "name" ? "name (A→Z)" : "date (newest first)"); } },
-    { caption: "<strong>Outlookで添付ファイル(仕様書_rev2.pdf)をDownloadsに保存した.</strong> 棚の窓は開いたまま. 更新日時の新しい順に戻してある.",
-      apply(S, c) { Object.assign(S, { step: 3, sort: "date", rev: false, click: "", status: "", toast: true });
-        if (c.ext === "a") { S.extra = [NEWF]; S.fresh = NEWF.n; }
-        if (c.ext === "b") S.banner = "1 new item"; } },
-    { caption: "<strong>棚に戻り, F5を押す(Aでは押さなくても出ている).</strong>",
-      apply(S, c) { Object.assign(S, { step: 4, toast: false, banner: "" }); S.extra = [NEWF];
-        if (c.ext !== "a") { S.key = "F5"; S.fresh = NEWF.n; } else S.fresh = ""; } },
-    { caption: "<strong>「参考」に入りたい. 一覧で sank と打つ(ローマ字で「参考」に合う).</strong>",
-      apply(S) { Object.assign(S, { step: 5, key: "s a n k", fresh: "", filter: "sank", sel: "参考" }); } },
-    { caption: "<strong>Enterで「参考」に入る.</strong>",
-      apply(S, c) { Object.assign(S, { step: 6, key: "Enter", place: "sanko", sel: "" }); if (c.filt === "a") S.filter = ""; else S.sel = ""; } },
-    { caption: "<strong>パスの欄に Box\\ProjectA\\報告_12月 を貼って移った.</strong> (絞り込みは消えている)",
-      apply(S) { Object.assign(S, { step: 7, key: "Ctrl+L Ctrl+V Enter", place: "houkoku", filter: "", sel: "報告資料_12月.pptx" }); } },
-    { caption: "<strong>Backspaceを押す.</strong> 上の階層は ProjectA, 戻る先は「参考」.",
-      apply(S, c) { S.step = 8; S.key = "Backspace";
-        if (c.bs === "a") { S.place = "proj"; S.sel = "報告_12月"; }
-        if (c.bs === "b") { S.place = "sanko"; S.sel = ""; }
-        if (c.bs === "c") { S.status = "Backspace does nothing here. Alt+↑ goes up, Alt+← goes back."; } } },
+    { caption: "<strong>Boxの共有フォルダー「定例」で, 議事録_1204を選んで見ている.</strong>",
+      apply(S) { S.step = 0; } },
+    { caption: "<strong>同僚が 議事録_1211_速報 を1件置いた(Boxが同期した).</strong> 名前順で, 選んでいる行より上に入る.",
+      apply(S, c) { S.step = 1; S.rows = BASE.concat([ONE]); S.fresh = [ONE.n];
+        if (c.burst === "c") { S.rows = BASE.slice(); S.fresh = []; S.banner = "1 new item"; } } },
+    { caption: "<strong>別の同僚が, 写真40枚をまとめて置いた.</strong> 全部が選んでいる行より上に入る.",
+      apply(S, c) { S.step = 2; const all = BASE.concat([ONE], MANY);
+        if (c.burst === "a") { S.rows = all; S.fresh = MANY.map((f) => f.n); S.banner = ""; }
+        else { S.fresh = []; S.banner = (c.burst === "c" ? "41 new items" : "40 new items"); if (c.burst === "b") S.rows = BASE.concat([ONE]); } } },
   ];
 
-  const NOW = new Date("2026-12-11T13:05");
-  const pad = (n) => String(n).padStart(2, "0");
-  function fmt(iso, c) {
-    const d = new Date(iso), md = `${d.getMonth() + 1}/${pad(d.getDate())}`, hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    if (c.date === "b") return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
-    if (c.date === "c") {
-      const days = Math.floor((new Date(NOW.toDateString()) - new Date(d.toDateString())) / 864e5);
-      if (days === 0) return hm; if (days === 1) return "Yesterday";
-      return d.getFullYear() === NOW.getFullYear() ? md : `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
-    }
-    return d.getFullYear() === NOW.getFullYear() ? `${md} ${hm}` : `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
-  }
-  const MATCH = { sank: ["参考"] };
-
-  function order(rows, S, c) {
-    const byName = (x, y) => x.n.localeCompare(y.n, "ja");
-    const byDate = (x, y) => y.d.localeCompare(x.d);
-    let cmp = S.sort === "name" ? byName : byDate;
-    if (S.rev) { const base = cmp; cmp = (x, y) => -base(x, y); }
-    const foldersFirst = c.folders === "a" || (c.folders === "b" && S.sort === "name");
-    return rows.slice().sort((x, y) => (foldersFirst && (x.t === "fd") !== (y.t === "fd")) ? (x.t === "fd" ? -1 : 1) : cmp(x, y));
+  function order(rows) {
+    const rank = (f) => (f.t === "fd" ? 0 : f.n.startsWith("写真_") ? 1 : 2);
+    return rows.slice().sort((x, y) => rank(x) - rank(y) || x.n.localeCompare(y.n, "ja"));
   }
 
   function listHtml(S, c) {
-    let rows = ROWS[S.place].concat(S.place === "dl" ? S.extra : []);
-    if (S.filter) rows = rows.filter((f) => (MATCH[S.filter] || []).includes(f.n));
-    rows = order(rows, S, c);
-    const wide = c.date === "b" ? " wide" : "";
-    const arrow = (k) => (S.sort === k ? (k === "name" ? (S.rev ? " ▼" : " ▲") : (S.rev ? " ▲" : " ▼")) : "");
-    const hd = (k, label, cls) => `<span class="hd${S.sort === k ? " on" : ""}${S.click === k ? " is-click" : ""}${cls}">${label}${arrow(k)}</span>`;
-    const head = `<div class="cols">${hd("name", "Name", "")}${hd("date", "Modified", " d" + wide)}<span class="s">Size</span></div>`;
-    const filter = S.filter ? `<div class="filter">${esc(S.filter)}<span class="caret"></span><span class="sp"></span><small>${rows.length} of ${ROWS[S.place].length} · Esc clears</small></div>` : "";
-    const body = rows.length ? rows.map((f) => `<div class="row${f.n === S.sel ? " is-sel" : ""}${f.n === S.fresh ? " is-new" : ""}"><span class="ic ${f.t}">${ICON[f.t]}</span><span class="n">${esc(f.n)}</span><span class="d${wide}">${fmt(f.d, c)}</span><span class="s">${f.s}</span></div>`).join("")
-      : `<div class="empty">No items match “${esc(S.filter)}” in this folder. Esc clears the filter.</div>`;
-    return filter + head + `<div class="rows">${body}</div>`;
+    const rows = order(S.rows);
+    const idx = rows.findIndex((f) => f.n === SEL);
+    const baseIdx = order(BASE).findIndex((f) => f.n === SEL);
+    const top = c.keep === "a" ? Math.max(0, idx - baseIdx) : 0;
+    const head = `<div class="cols"><span class="hd on">Name ▲</span><span class="d">Modified</span><span class="s">Size</span></div>`;
+    const view = rows.slice(top, top + VIS + 1);
+    const body = view.map((f) => {
+      const d = new Date(f.d), pad = (n) => String(n).padStart(2, "0");
+      return `<div class="row${f.n === SEL ? " is-sel" : ""}${S.fresh.includes(f.n) ? " is-new" : ""}"><span class="ic ${f.t}">${ICON[f.t]}</span><span class="n">${esc(f.n)}${f.who ? `<span class="who">by ${f.who}</span>` : ""}</span><span class="d">${d.getMonth() + 1}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}</span><span class="s">${f.s}</span></div>`;
+    }).join("");
+    const pos = idx - top >= VIS ? `<div class="empty">↓ 議事録_1204 is below (row ${idx + 1} of ${rows.length})</div>` : "";
+    return { html: head + `<div class="rows">${body}</div>`, top, idx, n: rows.length, below: idx - top >= VIS };
   }
 
   function render(S, c, ctx) {
-    const crumbs = PLACES[S.place].map(esc).join(` <span class="sep">›</span> `);
-    let status = `<b>Enter</b> open · <b>Alt+↑</b> up · <b>Alt+←</b> back${c.sortsw === "b" ? " · <b>Ctrl+S</b> name/date" : ""}`, cls = "";
-    if (S.banner) { status = `<b>${S.banner}</b> · F5 to refresh`; cls = "new"; }
-    if (S.status) { status = esc(S.status); }
-    const title = PLACES[S.place][PLACES[S.place].length - 1];
-    const win = `<div class="win" style="left:0;top:0;width:760px;height:430px"><div class="win__title"><span class="app"></span>${esc(title)}<span class="sp"></span><span class="btns">— □ ×</span></div>` +
-      `<div class="win__body"><div class="pane is-active"><div class="pane__path">${crumbs}</div>${listHtml(S, c)}</div></div><div class="status ${cls}">${status}</div></div>`;
-    const toast = S.toast ? `<div class="toastapp"><b>Mail app</b>Saved 仕様書_rev2.pdf to Downloads</div>` : "";
+    const L = listHtml(S, c);
+    let status = `<b>${L.n} items</b> · 1 selected`, cls = "";
+    if (S.banner) { status = `<b>${S.banner}</b> from Box · F5 to show`; cls = "new"; }
+    const crumbs = ["Box", "共有", "定例"].map(esc).join(` <span class="sep">›</span> `);
+    const win = `<div class="win" style="left:0;top:0;width:740px;height:440px"><div class="win__title"><span class="app"></span>定例<span class="sp"></span><span class="btns">— □ ×</span></div>` +
+      `<div class="win__body"><div class="pane is-active"><div class="pane__path">${crumbs}</div>${L.html}</div></div><div class="status ${cls}">${status}</div></div>`;
+    const note = `<div class="gutter">選んでいる行: <b>${L.idx + 1}行目</b> / ${L.n}<br>画面の先頭: ${L.top + 1}行目${L.below ? "<br><b>画面の外(下)にある</b>" : ""}</div>`;
     ctx.layer("desk").innerHTML = `<div class="desk"></div><div class="bar"><i></i><i></i><i class="me"></i><i></i></div><div class="clock">13:05</div>`;
-    ctx.layer("app").innerHTML = `<div class="wins">${win}${toast}</div>`;
+    ctx.layer("app").innerHTML = `<div class="wins">${win}${note}</div>`;
     ctx.layer("over").innerHTML = parts.keycap(S.key);
   }
 
   Mock.page({
-    id: "tana-browse", defaults: { sortdef: "a", sortsw: "a", rev: "a", folders: "a", date: "a", ext: "a", filt: "a", bs: "a" }, title: "棚(Tana)の一覧の細部", root: document.getElementById("mock"), W: 1000, H: 600, groups, steps, initial, render,
+    id: "tana-browse-2", defaults: { burst: "a", keep: "a" }, title: "棚(Tana)の一覧の細部(2回目)", root: document.getElementById("mock"), W: 1000, H: 600, groups, steps, initial, render,
     focus: (S, c, stage) => stage.querySelector(".wins"),
   });
 })();
