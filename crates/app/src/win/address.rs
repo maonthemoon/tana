@@ -1,0 +1,259 @@
+//! パス欄の操作と, 画面の処理から切り離した存在確認・補完.
+
+use super::{diag, full_path, open_file, paint, show_hidden, util, Window};
+use std::os::windows::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+use tana_core::address::{completion_names, completion_parts, normalize, normalize_candidates};
+use tana_core::listing::{Attributes, ReadGeneration, ReadTicket};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, EM_SCROLLCARET, EM_SETSEL};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+pub const WM_ADDRESS_READY: u32 = WM_APP + 6;
+
+#[derive(Default)]
+pub struct Address {
+    reading: ReadGeneration,
+    pending: Option<Receiver<Reply>>,
+    completing: bool,
+    candidates: Vec<PathBuf>,
+    selected: usize,
+}
+
+enum Target {
+    Folder(PathBuf),
+    File(PathBuf),
+}
+
+enum Reply {
+    Completed(Vec<PathBuf>),
+    Checked { path: String, result: Option<Target> },
+}
+
+impl Window {
+    pub unsafe fn focus_address(&self) {
+        let edit = self.edit.get();
+        let _ = SetFocus(Some(edit));
+        SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+    }
+
+    pub unsafe fn cancel_address(&self, hwnd: HWND) {
+        self.restore_address(hwnd);
+        let _ = SetFocus(Some(hwnd));
+    }
+
+    pub unsafe fn restore_address(&self, hwnd: HWND) {
+        self.address_changed(hwnd, false);
+        let path = self.view.borrow().folder().to_path_buf();
+        self.write_address(&path);
+    }
+
+    unsafe fn write_address(&self, path: &Path) {
+        let text = util::wide_os(path.as_os_str());
+        let edit = self.edit.get();
+        self.writing_address.set(true);
+        let _ = SetWindowTextW(edit, PCWSTR(text.as_ptr()));
+        self.writing_address.set(false);
+    }
+
+    pub unsafe fn address_changed(&self, hwnd: HWND, lost_focus: bool) {
+        if self.writing_address.get() {
+            return;
+        }
+        {
+            let mut address = self.address.borrow_mut();
+            if !lost_focus || address.completing {
+                address.reading.cancel();
+                address.pending = None;
+                address.completing = false;
+            }
+            address.candidates.clear();
+        }
+        let _ = ShowWindow(self.completions.get(), SW_HIDE);
+        if !lost_focus && self.view.borrow_mut().address_error.take().is_some() {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+    }
+
+    pub unsafe fn complete_address(&self, hwnd: HWND) {
+        {
+            let mut address = self.address.borrow_mut();
+            if !address.candidates.is_empty() {
+                address.selected = (address.selected + 1) % address.candidates.len();
+                drop(address);
+                self.apply_candidate(hwnd);
+                return;
+            }
+            if address.pending.is_some() {
+                return;
+            }
+        }
+        let input = util::edit_text(self.edit.get()).to_string_lossy().into_owned();
+        let Some(path) = normalize(&input, |name| std::env::var(name).ok()) else { return };
+        let folder = self.view.borrow().folder().to_path_buf();
+        let include_hidden = show_hidden();
+        self.start_address_work(hwnd, true, move |ticket| {
+            Reply::Completed(complete_dirs(&folder, &path, include_hidden, ticket))
+        });
+    }
+
+    pub unsafe fn submit_address(&self, hwnd: HWND) {
+        let input = util::edit_text(self.edit.get()).to_string_lossy().into_owned();
+        let candidate = {
+            let address = self.address.borrow();
+            if address.pending.is_some() && !address.completing {
+                return;
+            }
+            address.candidates.get(address.selected).cloned()
+        };
+        self.address_changed(hwnd, false);
+        let paths = normalize_candidates(&input, |name| std::env::var(name).ok());
+        if candidate.is_none() && paths.is_empty() {
+            self.show_not_found(hwnd, input.trim());
+            return;
+        }
+        let folder = self.view.borrow().folder().to_path_buf();
+        self.start_address_work(hwnd, false, move |_| {
+            let candidates = candidate.into_iter().chain(paths.iter().map(|path| folder.join(path)));
+            let result = candidates
+                .filter_map(|path| full_path(&path).ok())
+                .find_map(check_target);
+            Reply::Checked { path: paths.first().cloned().unwrap_or(input), result }
+        });
+    }
+
+    fn start_address_work(
+        &self,
+        hwnd: HWND,
+        completing: bool,
+        work: impl FnOnce(&ReadTicket) -> Reply + Send + 'static,
+    ) {
+        let mut address = self.address.borrow_mut();
+        let ticket = address.reading.begin();
+        let (send, receive) = mpsc::channel();
+        let window = hwnd.0 as usize;
+        address.completing = completing;
+        match std::thread::Builder::new().name("tana-address".into()).spawn(move || {
+            let reply = work(&ticket);
+            if !ticket.cancelled() && send.send(reply).is_ok() {
+                let _ = unsafe {
+                    PostMessageW(Some(HWND(window as *mut _)), WM_ADDRESS_READY,
+                        WPARAM(ticket.number()), LPARAM(0))
+                };
+            }
+        }) {
+            Ok(_) => address.pending = Some(receive),
+            Err(error) => {
+                address.pending = None;
+                diag::log(&format!("error: address: {error}"));
+            }
+        }
+    }
+
+    pub unsafe fn address_ready(&self, hwnd: HWND, generation: usize) {
+        let reply = {
+            let mut address = self.address.borrow_mut();
+            if !address.reading.accepts(generation) {
+                return;
+            }
+            let Some(reply) = address.pending.as_ref().and_then(|jobs| jobs.try_recv().ok()) else {
+                return;
+            };
+            address.pending = None;
+            address.completing = false;
+            reply
+        };
+        match reply {
+            Reply::Completed(candidates) if !candidates.is_empty() && GetFocus() == self.edit.get() => {
+                {
+                    let mut address = self.address.borrow_mut();
+                    address.candidates = candidates;
+                    address.selected = 0;
+                }
+                self.apply_candidate(hwnd);
+            }
+            Reply::Completed(_) => {}
+            Reply::Checked { path, result: None } => self.show_not_found(hwnd, &path),
+            Reply::Checked { result: Some(target), .. } => {
+                if GetFocus() == self.edit.get() {
+                    let _ = SetFocus(Some(hwnd));
+                }
+                match target {
+                    Target::Folder(path) => self.visit_address(hwnd, &path, None),
+                    Target::File(path) => {
+                        if let (Some(folder), Some(name)) = (path.parent(), path.file_name()) {
+                            self.visit_address(hwnd, folder, Some(name.to_os_string()));
+                            open_file::open(path);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    unsafe fn show_not_found(&self, hwnd: HWND, path: &str) {
+        self.view.borrow_mut().address_error = Some(format!("Not found: {path}"));
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+
+    unsafe fn apply_candidate(&self, hwnd: HWND) {
+        let path = {
+            let address = self.address.borrow();
+            address.candidates[address.selected].clone()
+        };
+        self.write_address(&path);
+        let edit = self.edit.get();
+        let end = GetWindowTextLengthW(edit);
+        SendMessageW(edit, EM_SETSEL, Some(WPARAM(end as usize)), Some(LPARAM(end as isize)));
+        SendMessageW(edit, EM_SCROLLCARET, None, None);
+        self.layout_completions(hwnd);
+        let _ = InvalidateRect(Some(self.completions.get()), None, false);
+    }
+
+    pub unsafe fn layout_completions(&self, hwnd: HWND) {
+        let count = self.address.borrow().candidates.len();
+        if count == 0 {
+            return;
+        }
+        let dpi = self.dpi.get();
+        let mut client = RECT::default();
+        let _ = GetClientRect(hwnd, &mut client);
+        let bounds = paint::path_rect(client.right, dpi);
+        let height = paint::completion_row_height(dpi) * count as i32 + 2;
+        let _ = SetWindowPos(self.completions.get(), Some(HWND_TOP), bounds.left, bounds.bottom,
+            bounds.right - bounds.left, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    pub unsafe fn draw_completions(&self, item: &DRAWITEMSTRUCT) {
+        let address = self.address.borrow();
+        paint::completions(item.hDC, item.rcItem, self.font.get(), self.dpi.get(),
+            &address.candidates, address.selected);
+    }
+}
+
+fn check_target(path: PathBuf) -> Option<Target> {
+    let meta = path.metadata().ok()?;
+    if meta.is_dir() {
+        Some(Target::Folder(path))
+    } else if meta.is_file() {
+        Some(Target::File(path))
+    } else {
+        None
+    }
+}
+
+// rustyfilesの rf-win/src/complete.rs より. 列挙は別スレッドで行い, 名前と属性だけを見る.
+fn complete_dirs(folder: &Path, input: &str, include_hidden: bool, ticket: &ReadTicket) -> Vec<PathBuf> {
+    let (dir, prefix) = completion_parts(input);
+    let Ok(dir) = full_path(&folder.join(dir)) else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
+    let entries = entries.take_while(|_| !ticket.cancelled()).flatten().filter_map(|entry| {
+        let meta = entry.metadata().ok()?;
+        Some((entry.file_name(), Attributes::from_windows_bits(meta.file_attributes())))
+    });
+    completion_names(prefix, include_hidden, entries).into_iter().map(|name| dir.join(name)).collect()
+}

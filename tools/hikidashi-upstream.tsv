@@ -8,3 +8,4 @@ crates/app/src/win/diag.rs	crates/app/src/win/diag.rs	90eb73807021	6b6c58f31f0f	
 crates/app/src/win/diag.rs	crates/app/src/win/storage.rs	90eb73807021	6b6c58f31f0f	ログの追記
 tools/build-exe.sh	tools/build-exe.sh	90eb73807021	6b6c58f31f0f	テストとWindows向けのビルド
 crates/app/src/win/icons.rs	crates/app/src/win/icons.rs	90eb73807021	6b6c58f31f0f	拡張子とフォルダーのアイコン取得
+crates/app/src/win/dict.rs	crates/app/src/win/dict.rs	90eb73807021	6b6c58f31f0f	SKK辞書の読み込みとEUC-JPの変換

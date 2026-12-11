@@ -193,6 +193,7 @@ unsafe fn window_proc_inner(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             }
         }
         super::icons::WM_ICONS_READY => super::redraw_icons(),
+        super::dict::WM_DICT_READY => super::refresh_filters(),
         WM_CLOSE => PostQuitMessage(0),
         WM_ENDSESSION if wp.0 != 0 => PostQuitMessage(0),
         WM_DESTROY => {

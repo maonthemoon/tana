@@ -1,7 +1,9 @@
 //! Win32の窓とメッセージの処理.
 
+mod address;
 mod dark;
 mod diag;
+mod dict;
 mod folder_view;
 mod handover;
 mod icons;
@@ -29,13 +31,15 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, 
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemServices::SS_OWNERDRAW;
 use windows::Win32::Storage::FileSystem::GetFullPathNameW;
+use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
 use windows::Win32::UI::HiDpi::{
     GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     MDT_EFFECTIVE_DPI,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, SetFocus, VK_CONTROL, VK_N, VK_SHIFT, VK_W,
+    GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_L, VK_MENU, VK_N, VK_SHIFT, VK_W,
 };
 use windows::Win32::UI::Shell::{SHGetKnownFolderPath, FOLDERID_Downloads, KF_FLAG_DONT_VERIFY};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -59,6 +63,10 @@ struct Window {
     last_click: Cell<Option<OsString>>,
     dpi: Cell<u32>,
     edit: Cell<HWND>,
+    filter_edit: Cell<HWND>,
+    completions: Cell<HWND>,
+    address: RefCell<address::Address>,
+    writing_address: Cell<bool>,
     font: Cell<HFONT>,
     edit_brush: Cell<HBRUSH>,
 }
@@ -126,6 +134,7 @@ unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Laun
     icons::initialize(tray.hwnd);
     handover::serve(primary, tray.hwnd, requests)?;
     create_window(launch_target(&launch)?)?;
+    dict::start(tray.hwnd);
     let result = message_loop();
     let windows = WINDOWS.with(|windows| windows.borrow().clone());
     for hwnd in windows {
@@ -207,6 +216,10 @@ unsafe fn create_window(target: LaunchTarget) -> Result<()> {
         last_click: Cell::default(),
         dpi: Cell::new(dpi),
         edit: Cell::default(),
+        filter_edit: Cell::default(),
+        completions: Cell::default(),
+        address: RefCell::default(),
+        writing_address: Cell::default(),
         font: Cell::default(),
         edit_brush: Cell::default(),
     });
@@ -276,6 +289,10 @@ unsafe fn handle_window_shortcut(msg: &MSG) -> bool {
         && GetKeyState(VK_CONTROL.0 as i32) < 0
         && GetKeyState(VK_SHIFT.0 as i32) >= 0
     {
+        if msg.wParam.0 == VK_L.0 as usize && GetKeyState(VK_MENU.0 as i32) >= 0 {
+            window.focus_address();
+            return true;
+        }
         if msg.wParam.0 == VK_W.0 as usize {
             SendMessageW(hwnd, WM_CLOSE, None, None);
             return true;
@@ -294,6 +311,12 @@ unsafe fn redraw_icons() {
         for hwnd in WINDOWS.with(|windows| windows.borrow().clone()) {
             let _ = InvalidateRect(Some(hwnd), None, false);
         }
+    }
+}
+
+unsafe fn refresh_filters() {
+    for hwnd in WINDOWS.with(|windows| windows.borrow().clone()) {
+        SendMessageW(hwnd, dict::WM_DICT_READY, None, None);
     }
 }
 
@@ -391,7 +414,7 @@ unsafe fn window_proc_inner(
                 WINDOW_EX_STYLE(0),
                 w!("EDIT"),
                 PCWSTR(path.as_ptr()),
-                WS_CHILD | WS_VISIBLE | WINDOW_STYLE((ES_AUTOHSCROLL | ES_READONLY) as u32),
+                WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
                 0,
                 0,
                 0,
@@ -403,11 +426,25 @@ unsafe fn window_proc_inner(
             ) else {
                 return LRESULT(-1);
             };
+            let Ok(filter_edit) = CreateWindowExW(
+                WINDOW_EX_STYLE(0), w!("EDIT"), w!(""),
+                WS_CHILD | WS_CLIPSIBLINGS | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+                0, 0, 0, 0, Some(hwnd), None, Some(instance), None,
+            ) else {
+                return LRESULT(-1);
+            };
+            let Ok(completions) = CreateWindowExW(
+                WINDOW_EX_STYLE(0), w!("STATIC"), w!(""),
+                WS_CHILD | WS_CLIPSIBLINGS | WINDOW_STYLE(SS_OWNERDRAW.0),
+                0, 0, 0, 0, Some(hwnd), None, Some(instance), None,
+            ) else {
+                return LRESULT(-1);
+            };
             let Ok(scrollbar) = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 w!("SCROLLBAR"),
                 w!(""),
-                WS_CHILD | WINDOW_STYLE(SBS_VERT as u32),
+                WS_CHILD | WS_CLIPSIBLINGS | WINDOW_STYLE(SBS_VERT as u32),
                 0, 0, 0, 0,
                 Some(hwnd),
                 None,
@@ -417,6 +454,8 @@ unsafe fn window_proc_inner(
                 return LRESULT(-1);
             };
             window.edit.set(edit);
+            window.filter_edit.set(filter_edit);
+            window.completions.set(completions);
             window.scrollbar.set(scrollbar);
             window.update_font();
             window.update_edit_brush();
@@ -463,14 +502,54 @@ unsafe fn window_proc_inner(
             });
             DefWindowProcW(hwnd, msg, wp, lp)
         }
-        // 読み取り専用のEDITはWM_CTLCOLORSTATICで色を問い合わせる.
-        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC if lp.0 == window.edit.get().0 as isize => {
+        WM_CTLCOLOREDIT if lp.0 == window.edit.get().0 as isize || lp.0 == window.filter_edit.get().0 as isize => {
             let brush = paint::edit_colors(HDC(wp.0 as *mut _), window.edit_brush.get());
             LRESULT(brush.0 as isize)
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             paint::paint(hwnd, window.font.get(), window.dpi.get(), &window.view.borrow());
+            LRESULT(0)
+        }
+        WM_DRAWITEM if lp.0 != 0 => {
+            let item = &*(lp.0 as *const DRAWITEMSTRUCT);
+            if item.hwndItem != window.completions.get() {
+                return DefWindowProcW(hwnd, msg, wp, lp);
+            }
+            window.draw_completions(item);
+            LRESULT(1)
+        }
+        WM_COMMAND if lp.0 == window.edit.get().0 as isize => {
+            match (wp.0 >> 16) as u32 {
+                EN_CHANGE => window.address_changed(hwnd, false),
+                EN_KILLFOCUS => window.address_changed(hwnd, true),
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_COMMAND if lp.0 == window.filter_edit.get().0 as isize && (wp.0 >> 16) as u32 == EN_CHANGE => {
+            if let Ok(text) = util::edit_text(window.filter_edit.get()).into_string() {
+                window.set_filter(hwnd, text);
+            }
+            LRESULT(0)
+        }
+        WM_CHAR if wp.0 >= 0x20 && wp.0 != 0x7f => {
+            if wp.0 != b' ' as usize {
+                let edit = window.filter_edit.get();
+                let _ = ShowWindow(edit, SW_SHOWNA);
+                let _ = SetFocus(Some(edit));
+                SendMessageW(edit, WM_CHAR, Some(wp), Some(lp));
+            }
+            LRESULT(0)
+        }
+        address::WM_ADDRESS_READY => {
+            window.address_ready(hwnd, wp.0);
+            LRESULT(0)
+        }
+        dict::WM_DICT_READY => {
+            if !window.view.borrow().navigation.filter().is_empty() {
+                window.update_rows(hwnd);
+            }
             LRESULT(0)
         }
         WM_FOLDER_READ => {
@@ -532,13 +611,36 @@ unsafe fn window_proc_inner(
 
 impl Window {
     unsafe fn update_path(&self, hwnd: HWND) {
-        let (path, title) = {
-            let view = self.view.borrow();
-            (wide_os(view.folder().as_os_str()), view.title())
-        };
+        let title = self.view.borrow().title();
         self.last_click.take();
         let _ = SetWindowTextW(hwnd, PCWSTR(title.as_ptr()));
-        let _ = SetWindowTextW(self.edit.get(), PCWSTR(path.as_ptr()));
+        self.restore_address(hwnd);
+    }
+
+    unsafe fn set_filter(&self, hwnd: HWND, text: String) {
+        self.view.borrow_mut().address_error = None;
+        if self.view.borrow().navigation.filter() == text {
+            return;
+        }
+        self.view.borrow_mut().navigation.set_filter(text);
+        self.last_click.take();
+        self.sync_filter_edit(hwnd);
+        self.update_rows(hwnd);
+    }
+
+    unsafe fn sync_filter_edit(&self, hwnd: HWND) {
+        let query = self.view.borrow().navigation.filter().to_owned();
+        let edit = self.filter_edit.get();
+        if util::edit_text(edit) != query.as_str() {
+            let text = wide_os(query.as_ref());
+            let _ = SetWindowTextW(edit, PCWSTR(text.as_ptr()));
+        }
+        if query.is_empty() {
+            if GetFocus() == edit {
+                let _ = SetFocus(Some(hwnd));
+            }
+            let _ = ShowWindow(edit, SW_HIDE);
+        }
     }
 
     unsafe fn layout(&self, hwnd: HWND) {
@@ -547,15 +649,14 @@ impl Window {
         if edit.is_invalid() || GetClientRect(hwnd, &mut client).is_err() {
             return;
         }
-        let rect = paint::edit_rect(client.right, self.dpi.get());
-        let _ = MoveWindow(
-            edit,
-            rect.left,
-            rect.top,
-            rect.right - rect.left,
-            rect.bottom - rect.top,
-            true,
-        );
+        for (field, rect) in [
+            (edit, paint::edit_rect(client.right, self.dpi.get())),
+            (self.filter_edit.get(), paint::filter_edit_rect(client.right, self.dpi.get())),
+        ] {
+            let _ = MoveWindow(field, rect.left, rect.top, rect.right - rect.left,
+                rect.bottom - rect.top, true);
+        }
+        self.layout_completions(hwnd);
     }
 
     unsafe fn update_font(&self) {
@@ -565,6 +666,7 @@ impl Window {
         }
         let old = self.font.replace(new);
         SendMessageW(self.edit.get(), WM_SETFONT, Some(WPARAM(new.0 as usize)), None);
+        SendMessageW(self.filter_edit.get(), WM_SETFONT, Some(WPARAM(new.0 as usize)), None);
         let _ = DeleteObject(old.into());
     }
 

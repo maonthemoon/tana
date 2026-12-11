@@ -1,7 +1,8 @@
 //! 読み込みと, 窓に表示する一覧の状態.
 
-use super::{diag, read_folder, util::wide_os};
+use super::{diag, dict, read_folder, util::wide_os};
 use read_folder::ReadEvent;
+use std::cell::Cell;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
@@ -32,9 +33,12 @@ pub struct FolderView {
     loading: bool,
     read_scheduled: bool,
     error: Option<String>,
+    pub address_error: Option<String>,
     pending_selection: Option<OsString>,
     revealed: Option<OsString>,
+    unfiltered_count: Cell<Option<usize>>,
     last_log: Option<String>,
+    last_filter: String,
 }
 
 impl FolderView {
@@ -53,9 +57,12 @@ impl FolderView {
             loading: false,
             read_scheduled: false,
             error: None,
+            address_error: None,
             pending_selection: select,
             revealed: None,
+            unfiltered_count: Cell::default(),
             last_log: None,
+            last_filter: String::new(),
         }
     }
 
@@ -75,6 +82,7 @@ impl FolderView {
         self.listing = Listing::default();
         self.pending_selection = select;
         self.revealed = None;
+        self.unfiltered_count.set(None);
         self.start(hwnd);
     }
 
@@ -167,6 +175,7 @@ impl FolderView {
             let options = self.options(show_hidden);
             let filter = self.filter();
             self.listing.extend_view(&mut self.rows, entries, options, &filter);
+            self.unfiltered_count.set(None);
             self.scroll.set(viewport.restore(&self.rows, page), self.rows.len(), page);
             self.select_requested(page);
         }
@@ -228,7 +237,19 @@ impl FolderView {
     }
 
     fn filter(&self) -> NameFilter {
-        NameFilter::new(self.navigation.filter(), None).reveal(self.revealed.as_deref())
+        NameFilter::new(self.navigation.filter(), dict::get()).reveal(self.revealed.as_deref())
+    }
+
+    pub fn filter_total(&self, show_hidden: bool) -> usize {
+        if show_hidden {
+            return self.listing.len();
+        }
+        if let Some(count) = self.unfiltered_count.get() {
+            return count;
+        }
+        let count = self.listing.unfiltered_count(self.revealed.as_deref());
+        self.unfiltered_count.set(Some(count));
+        count
     }
  
     pub fn clear_revealed(&mut self) {
@@ -236,6 +257,7 @@ impl FolderView {
     }
 
     pub fn update_rows(&mut self, show_hidden: bool, page: usize) {
+        self.unfiltered_count.set(None);
         let viewport = Viewport::capture(&self.rows, &self.selection, self.scroll.top());
         self.rows = self.listing.view(self.options(show_hidden), &self.filter());
         let visible: std::collections::HashSet<_> =
@@ -258,6 +280,9 @@ impl FolderView {
     }
 
     pub fn status(&self) -> String {
+        if let Some(error) = &self.address_error {
+            return error.clone();
+        }
         if let Some(error) = &self.error {
             return error.clone();
         }
@@ -265,6 +290,10 @@ impl FolderView {
             return "Loading…".into();
         }
         let count = self.rows.len();
+        let query = self.navigation.filter();
+        if count == 0 && !query.is_empty() {
+            return format!("No items match \"{query}\"");
+        }
         if self.selection.is_empty() {
             format!("{count} items")
         } else {
@@ -296,6 +325,18 @@ impl FolderView {
         if self.last_log.as_ref() != Some(&line) {
             diag::log(&line);
             self.last_log = Some(line);
+        }
+    }
+
+    pub fn log_filter(&mut self, number: u32, show_hidden: bool) {
+        let query = self.navigation.filter();
+        if query != self.last_filter {
+            diag::log(&format!(
+                "filter: {number} \"{query}\" {}/{}",
+                self.rows.len(),
+                self.filter_total(show_hidden)
+            ));
+            self.last_filter = query.to_owned();
         }
     }
 

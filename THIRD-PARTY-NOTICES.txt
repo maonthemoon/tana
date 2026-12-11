@@ -1,4 +1,4 @@
-rustyfiles (single_instance.rs, handover.rs, tray.rs, read_folder.rs, open_file.rs)
+rustyfiles (single_instance.rs, handover.rs, tray.rs, read_folder.rs, open_file.rs, crates/core/src/address.rs, crates/app/src/win/address.rs)
 
 MIT License
 

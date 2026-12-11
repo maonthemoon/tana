@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use hikidashi_core::migemo;
+pub use hikidashi_core::migemo::Dict;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Attributes {
@@ -162,7 +163,7 @@ impl SortOrder {
 }
 
 // 数字の並びは先頭の0を除き, 桁数と各桁で比べる. 整数型の範囲に収まらない名前も比べられる.
-fn natural_cmp(mut left: &str, mut right: &str) -> Ordering {
+pub(crate) fn natural_cmp(mut left: &str, mut right: &str) -> Ordering {
     loop {
         let (Some(a), Some(b)) = (left.chars().next(), right.chars().next()) else {
             return left.cmp(right);
@@ -206,7 +207,7 @@ pub struct NameFilter {
 impl NameFilter {
     pub fn new(query: &str, dict: Option<&migemo::Dict>) -> Self {
         let literal = query.to_lowercase();
-        let expanded = dict.map(|dict| migemo::expand(&literal, Some(dict)));
+        let expanded = dict.filter(|_| !literal.is_empty()).map(|dict| migemo::expand(&literal, Some(dict)));
         Self { literal, expanded, revealed: None }
     }
 
@@ -248,9 +249,12 @@ impl Row {
     }
 
     fn visible(&self, options: ViewOptions, filter: &NameFilter) -> bool {
-        let entry = self.entry();
-        (options.show_hidden || !entry.dimmed() || filter.revealed.as_ref() == Some(&entry.name))
-            && filter.matches(&entry.name.to_string_lossy(), &self.0.folded)
+        self.passes_visibility(options.show_hidden, filter.revealed.as_deref())
+            && filter.matches(&self.entry().name.to_string_lossy(), &self.0.folded)
+    }
+
+    fn passes_visibility(&self, show_hidden: bool, revealed: Option<&OsStr>) -> bool {
+        show_hidden || !self.entry().dimmed() || revealed == Some(self.entry().name.as_os_str())
     }
 }
 
@@ -279,6 +283,10 @@ impl Listing {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    pub fn unfiltered_count(&self, revealed: Option<&OsStr>) -> usize {
+        self.entries.values().filter(|row| row.passes_visibility(false, revealed)).count()
     }
 
     pub fn contains(&self, name: &OsStr) -> bool {

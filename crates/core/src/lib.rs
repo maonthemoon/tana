@@ -1,5 +1,6 @@
 //! 棚(Tana)のWindowsに依存しない部分.
 
+pub mod address;
 pub mod launch;
 pub mod listing;
 pub mod navigation;

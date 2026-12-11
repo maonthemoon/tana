@@ -2,6 +2,7 @@
 
 use super::{open_file, paint, show_hidden, toggle_hidden, Window};
 use std::ffi::OsString;
+use std::path::Path;
 use tana_core::listing::{ScrollPosition, SelectionAction};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
@@ -22,7 +23,8 @@ impl Window {
     pub unsafe fn list_layout(&self, hwnd: HWND) -> paint::Layout {
         let mut client = RECT::default();
         let _ = GetClientRect(hwnd, &mut client);
-        paint::Layout::new(client, self.dpi.get(), self.view.borrow().rows.len())
+        let view = self.view.borrow();
+        paint::Layout::new(client, self.dpi.get(), view.rows.len(), !view.navigation.filter().is_empty())
     }
 
     pub unsafe fn refresh_list(&self, hwnd: HWND) {
@@ -34,6 +36,7 @@ impl Window {
             view.scroll.set(pos, count, layout.page);
             if self.e2e {
                 view.log_view(self.number);
+                view.log_filter(self.number, show_hidden());
             }
             (count, view.scroll.top())
         };
@@ -123,7 +126,18 @@ impl Window {
     unsafe fn restart_view(&self, hwnd: HWND, select: Option<OsString>) {
         self.view.borrow_mut().restart(hwnd, select);
         self.update_path(hwnd);
+        self.sync_filter_edit(hwnd);
         self.refresh_list(hwnd);
+    }
+
+    pub unsafe fn visit_address(&self, hwnd: HWND, folder: &Path, select: Option<OsString>) {
+        let changed = self.view.borrow_mut().navigation.open_path(folder.as_os_str());
+        if changed || select.is_some() {
+            self.view.borrow_mut().navigation.set_filter("");
+            self.restart_view(hwnd, select);
+        } else {
+            self.restore_address(hwnd);
+        }
     }
 
     unsafe fn navigate(&self, hwnd: HWND, movement: Move) {
@@ -143,6 +157,7 @@ impl Window {
         if changed {
             self.restart_view(hwnd, selection);
         } else if filter_changed {
+            self.sync_filter_edit(hwnd);
             self.update_rows(hwnd);
         }
     }
@@ -169,11 +184,14 @@ impl Window {
     }
 
     pub unsafe fn on_list_click(&self, hwnd: HWND, button: WPARAM, point: LPARAM, double: bool) {
+        if self.view.borrow_mut().address_error.take().is_some() {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
         let _ = SetFocus(Some(hwnd));
         let layout = self.list_layout(hwnd);
         let x = point.0 as i16 as i32;
         let y = (point.0 >> 16) as i16 as i32;
-        if let Some(column) = layout.header_column(x, y, self.dpi.get()) {
+        if let Some(column) = layout.header_column(x, y) {
             let mut view = self.view.borrow_mut();
             view.sort = view.sort.select_column(column);
             drop(view);
@@ -253,11 +271,47 @@ impl Window {
                 _ => {}
             }
         }
-        if alt || (msg.hwnd == self.edit.get() && key != VK_BACK) {
+        if alt {
             return false;
+        }
+        if msg.hwnd == self.edit.get() {
+            return match (key, ctrl, shift) {
+                (VK_RETURN, false, false) => {
+                    self.submit_address(hwnd);
+                    true
+                }
+                (VK_TAB, false, false) => {
+                    self.complete_address(hwnd);
+                    true
+                }
+                (VK_ESCAPE, false, false) => {
+                    self.cancel_address(hwnd);
+                    true
+                }
+                _ => false,
+            };
+        }
+        if msg.hwnd == self.filter_edit.get() {
+            return match (key, ctrl, shift) {
+                (VK_DOWN, false, false) => {
+                    let _ = SetFocus(Some(hwnd));
+                    if self.view.borrow().selection.is_empty() {
+                        self.select_row(hwnd, SelectionAction::Home);
+                    }
+                    true
+                }
+                (VK_RETURN, false, false) => true,
+                (VK_ESCAPE, false, false) => {
+                    self.set_filter(hwnd, String::new());
+                    true
+                }
+                _ => false,
+            };
         }
         match (key, ctrl, shift) {
             (VK_BACK, false, false) => self.navigate(hwnd, Move::Backspace),
+            (VK_ESCAPE, false, false) => self.set_filter(hwnd, String::new()),
+            (VK_SPACE, false, _) => {}
             (VK_RETURN, false, false) => self.open_focused(hwnd),
             (VK_UP, false, _) => self.select_row(hwnd, SelectionAction::Up { extend: shift }),
             (VK_DOWN, false, _) => self.select_row(hwnd, SelectionAction::Down { extend: shift }),

@@ -288,4 +288,82 @@ Invoke-Case "6 ファイルの引数から選択して既定のソフトで開�
     } 10000)
 } $reset
 
+Invoke-Case "7 パス欄からフォルダーとファイルを開く" {
+    $folder = New-ListingFixture "7"
+    $focused = Start-ListingTana $folder
+    Check "7 一覧の窓が前面にある" $focused
+    if (-not $focused) { return }
+
+    $child = Join-Path $folder "a_folder"
+    [E2E]::Press($VK.L, $VK.Ctrl)
+    [E2E]::Type($child)
+    [E2E]::Press($VK.Enter)
+    $entered = Wait-Until {
+        (Get-ListingView) -cmatch ('^view: 1 ' + [regex]::Escape($child) + ' sort=')
+    } 10000
+    Check "7 Ctrl+Lでa_folderのパスを入力してEnterを押すと移動する" $entered
+    if (-not $entered) { return }
+
+    [E2E]::Press($VK.L, $VK.Ctrl)
+    [E2E]::Type((Join-Path $folder "memo.txt"))
+    [E2E]::Press($VK.Enter)
+    Check "7 memo.txtを入力すると一覧がそのフォルダーに移り, memo.txtを選ぶ" (
+        Wait-Until {
+            (Get-ListingView) -cmatch ('^view: 1 ' + [regex]::Escape($folder) + ' sort=.* sel=memo\.txt rows=')
+        } 10000
+    )
+    Check "7 メモ帳でmemo.txtが開く" (Wait-Until {
+        @(Get-Process notepad -ErrorAction SilentlyContinue | Where-Object {
+            $_.MainWindowTitle -like "*memo*"
+        }).Count -gt 0
+    } 10000)
+} $reset
+
+function Get-ListingFilter {
+    $filters = [regex]::Matches((Get-CaseLog), ($timePattern + '(filter: [^\r\n]*)\r?$'))
+    if ($filters.Count -gt 0) { return $filters[$filters.Count - 1].Groups[1].Value }
+    return ""
+}
+
+Invoke-Case "8 一覧をローマ字とファイル名で絞り込む" {
+    $folder = New-ListingFixture "8"
+    $name = "見積_ALPHA社_v3.xlsx"
+    [IO.File]::WriteAllText((Join-Path $folder $name), "")
+    $total = @(Get-ChildItem -LiteralPath $folder).Count
+    $besideExe = Join-Path (Split-Path -Parent (Resolve-Path $Exe).Path) "SKK-JISYO.L"
+    $hasDictionary = Test-Path -LiteralPath $besideExe -PathType Leaf
+    Check "8 exeと同じフォルダーに辞書がある" $hasDictionary
+    if (-not $hasDictionary) { return }
+
+    $focused = Start-ListingTana $folder
+    Check "8 一覧の窓が前面にある" $focused
+    if (-not $focused) { return }
+    $loaded = Wait-Until { (Get-CaseLog) -cmatch ($timePattern + 'dict: [1-9]\d* words\r?$') } 10000
+    Check "8 辞書を読み込む" $loaded
+    if (-not $loaded) { return }
+    $unfiltered = Get-ListingView
+
+    [E2E]::Type("mitsu")
+    $matched = Wait-Until {
+        (Get-ListingFilter) -ceq ('filter: 1 "mitsu" 1/{0}' -f $total) -and
+        (Get-ListingView) -cmatch (' rows=' + [regex]::Escape($name) + '$')
+    } 10000
+    Check "8 mitsuで見積のファイルだけを出す" $matched
+    if (-not $matched) { return }
+
+    [E2E]::Press($VK.Esc)
+    $cleared = Wait-Until {
+        (Get-ListingFilter) -ceq ('filter: 1 "" {0}/{0}' -f $total) -and
+        (Get-ListingView) -ceq $unfiltered
+    } 10000
+    Check "8 Escで絞り込みを消してすべての行を出す" $cleared
+    if (-not $cleared) { return }
+
+    [E2E]::Type("rep")
+    Check "8 repでreport2.txtとreport10.txtだけを名前順に出す" (Wait-Until {
+        (Get-ListingFilter) -ceq ('filter: 1 "rep" 2/{0}' -f $total) -and
+        (Get-ListingView) -cmatch ' rows=report2\.txt\|report10\.txt$'
+    } 10000)
+} $reset
+
 Complete-E2E -Logs @($log)
