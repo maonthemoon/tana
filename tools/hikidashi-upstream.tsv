@@ -1,8 +1,8 @@
 # hikidashiから写したファイル(F79, F81). tools/check-hikidashi.sh が読む. 区切りはタブ.
 # 棚のパス	hikidashiのパス	見たmainのcommit	見たwip/v1のcommit	メモ
 crates/app/src/win/theme.rs	crates/app/src/win/theme.rs	90eb73807021	6b6c58f31f0f	ライトとダークの色, Windowsの設定
-crates/app/src/win/dark.rs	crates/app/src/win/dark.rs	90eb73807021	6b6c58f31f0f	タイトルバーの色
-crates/app/src/win/paint.rs	crates/app/src/win/paint.rs	90eb73807021	6b6c58f31f0f	GDIのフォント, 塗り, 文字描画
+crates/app/src/win/dark.rs	crates/app/src/win/dark.rs	9268503b5373	bc90a698bb57	タイトルバーの色
+crates/app/src/win/paint.rs	crates/app/src/win/paint.rs	9268503b5373	bc90a698bb57	GDIのフォント, 塗り, 文字描画
 crates/app/src/win/util.rs	crates/app/src/win/util.rs	90eb73807021	6b6c58f31f0f	UTF-16, 色と値の変換
 crates/app/src/win/diag.rs	crates/app/src/win/diag.rs	90eb73807021	6b6c58f31f0f	Windowsの例外ログ
 crates/app/src/win/diag.rs	crates/app/src/win/storage.rs	90eb73807021	6b6c58f31f0f	ログの追記

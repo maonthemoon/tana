@@ -68,8 +68,8 @@ dependencies = [
 
 [[package]]
 name = "hikidashi-core"
-version = "0.2.37"
-source = "git+https://github.com/maonthemoon/hikidashi?branch=main#90eb73807021a22e0c2eaef8464521e4c0e46aed"
+version = "0.2.39"
+source = "git+https://github.com/maonthemoon/hikidashi?branch=main#9268503b5373f8bee29f85f145398609538a4ba1"
 dependencies = [
  "rusqlite",
  "serde",

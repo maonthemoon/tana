@@ -38,7 +38,10 @@ Windows向けの軽いファイルマネージャー. hikidashi(`maonthemoon/hik
 
 ## 実装(hikidashiと同じ)
 
-Cargoのワークスペースを作ったら, ここにビルドとテストの手順を書く.
+- ワークスペースは`crates/core`(`tana-core`. Windowsに依存しない部分)と`crates/app`(`tana`. Win32). テストは`cargo test -p tana-core`, Windows向けのビルドは`cargo build --target x86_64-pc-windows-gnu -p tana`(`PATH=$HOME/.cargo/bin:$PATH`). 配る形のexeは`tools/build-exe.sh`(`out/Tana.exe`と`out/SKK-JISYO.L`).
+- e2eは`tests/e2e/e2e.ps1`と`.github/workflows/e2e.yml`. 作業ブランチ`wip/<内容>`をこのリポジトリにpushし, `gh workflow run e2e.yml -R maonthemoon/tana -f ref=wip/<内容> [-f cases=2,5,14]`で動かす. e2eで一覧の中身を見るため, 環境変数`TANA_E2E=1`のときだけログに`view:`の行を出す. ログは`%LOCALAPPDATA%\Tana\tana.log`.
+- Win32に長さ0のスライスを渡さない(`DrawTextW`などに空の文字を渡すと, USER32の中で不正なアクセスになって落ちる. 2026-12-11にT4で起きた. hikidashiの`draw_text`は空なら戻る形で, 写すときにそれが落ちていた). hikidashiから写すときは, こうした守りの行を消さない.
+- codex-loopの計画で依存を足す作業は, Codexがネットにつながらず取ってこられないので, `setup`か作業の前に`cargo fetch`する(T6で止まった).
 
 - 開発はRaspberry Pi(Linux)で行い, Windowsでの動作確認は会社PCで行う. こちらではWindowsでの動作確認ができない.
 - 本体はRust + Win32. Raspberry Piで`x86_64-pc-windows-gnu`向けにクロスコンパイルする. 画面はGPUで描く仕組みを使わず, 入力欄(パスの欄, 絞り込みの欄, 名前の変更)はWindows標準のテキストボックスにする(日本語入力のため).
