@@ -73,6 +73,7 @@ impl Drop for Window {
 }
 
 pub fn run() {
+    diag::mark_ui_thread();
     diag::log_crashes();
     let startup = (|| {
         let launch = handover::Launch::current().map_err(Error::from)?;
@@ -346,6 +347,18 @@ unsafe fn startup_placement() -> Result<(Rect, u32)> {
 }
 
 unsafe extern "system" fn window_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> LRESULT {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        window_proc_inner(hwnd, msg, wp, lp)
+    }))
+    .unwrap_or_else(|_| DefWindowProcW(hwnd, msg, wp, lp))
+}
+
+unsafe fn window_proc_inner(
     hwnd: HWND,
     msg: u32,
     wp: WPARAM,

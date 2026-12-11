@@ -60,6 +60,27 @@ fn switches_sort_order_and_keeps_directories_first() {
 }
 
 #[test]
+fn sorts_date_descending_with_directories_and_equal_file_times() {
+    let mut list = Listing::default();
+    list.extend([
+        entry("b_folder", 0x10, 0, 99),
+        entry("a_folder", 0x10, 0, 1),
+        entry("report2.txt", 0, 0, 20),
+        entry("report10.txt", 0, 0, 30),
+        entry("memo.txt", 0, 0, 20),
+    ]);
+    let rows = list.rows(
+        ViewOptions { sort: SortOrder::ModifiedDescending, show_hidden: false },
+        &NameFilter::new("", None),
+    );
+    assert!(rows[0].attributes.directory && rows[1].attributes.directory);
+    assert_eq!(
+        names(&rows[2..]),
+        ["report10.txt", "memo.txt", "report2.txt"],
+    );
+}
+
+#[test]
 fn compares_all_digit_runs_by_value_without_integer_overflow() {
     let mut list = Listing::default();
     list.extend([

@@ -78,6 +78,9 @@ unsafe fn draw_text(hdc: HDC, text: &str, color: u32, mut rc: RECT, flags: DRAW_
         return;
     }
     let mut wide: Vec<u16> = text.encode_utf16().collect();
+    if wide.is_empty() {
+        return;
+    }
     SetTextColor(hdc, rgb(color));
     DrawTextW(hdc, &mut wide, &mut rc, flags | DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER);
 }

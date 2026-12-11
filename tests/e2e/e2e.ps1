@@ -212,6 +212,11 @@ Invoke-Case "4 一覧の並べ替えと隠しファイル" {
     Check "4 名前順でフォルダーが先に並び, 数字は数として比べ, 隠しファイルを出さない" $ready
     if (-not $ready) { return }
 
+    if ($script:E2EProc -and $script:E2EProc.HasExited) {
+        $exitCode = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$script:E2EProc.ExitCode), 0)
+        Check ("4 Tanaのプロセスが消えた(終了コード 0x{0:X8})" -f $exitCode) $false
+        return
+    }
     [E2E]::Press($VK.S, $VK.Ctrl)
     $dated = ' sort=date-desc top=0 sel= rows=(?:a_folder\|b_folder|b_folder\|a_folder)\|report10\.txt\|report2\.txt\|memo\.txt$'
     $sorted = Wait-Until { (Get-ListingView) -cmatch ($prefix + $dated) } 10000

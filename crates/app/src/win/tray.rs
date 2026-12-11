@@ -162,6 +162,13 @@ unsafe fn menu(hwnd: HWND) {
 }
 
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        window_proc_inner(hwnd, msg, wp, lp)
+    }))
+    .unwrap_or_else(|_| DefWindowProcW(hwnd, msg, wp, lp))
+}
+
+unsafe fn window_proc_inner(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_NCCREATE {
         let create = &*(lp.0 as *const CREATESTRUCTW);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize);

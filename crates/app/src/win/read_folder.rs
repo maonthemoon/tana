@@ -13,7 +13,7 @@ use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Diagnostics::Debug::{
     FormatMessageW, FORMAT_MESSAGE_FROM_SYSTEM, FORMAT_MESSAGE_IGNORE_INSERTS,
 };
-use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx};
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 pub const WM_FOLDER_READ: u32 = WM_APP + 3;
@@ -171,7 +171,7 @@ pub fn local_date(time: SystemTime) -> Option<LocalDateTime> {
     let mut local = SYSTEMTIME::default();
     unsafe {
         FileTimeToSystemTime(&time, &mut utc).ok()?;
-        SystemTimeToTzSpecificLocalTimeEx(None, &utc, &mut local).ok()?;
+        SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).ok()?;
     }
     Some(LocalDateTime {
         year: local.wYear.into(),
