@@ -7,8 +7,9 @@ Select-E2ECases $Cases
 $testHome = Join-Path $env:TEMP "tana-e2e\home"
 $log = Join-Path $env:LOCALAPPDATA "Tana\tana.log"
 Set-E2ELog $log
-Set-E2ECaseCleanup -Processes @([IO.Path]::GetFileNameWithoutExtension($Exe))
+Set-E2ECaseCleanup -Processes @([IO.Path]::GetFileNameWithoutExtension($Exe), "notepad")
 $previousHome = $env:TANA_HOME_DIR
+$previousE2E = $env:TANA_E2E
 $timePattern = '(?m)^\d{2}:\d{2}:\d{2}\.\d{3} '
 
 # 窓がなくても, トレイを持つ窓へ通常の終了要求を送れる.
@@ -37,6 +38,7 @@ public static class TanaE2E
 
 $reset = {
     $env:TANA_HOME_DIR = $previousHome
+    $env:TANA_E2E = $previousE2E
     if ($script:E2EProc -and -not $script:E2EProc.HasExited) {
         $script:E2EProc | Stop-Process -Force -ErrorAction SilentlyContinue
         $script:E2EProc.WaitForExit(5000) | Out-Null
@@ -158,6 +160,127 @@ Invoke-Case "3 窓を増やす 閉じる 開き直す" {
     Check "3 起動し直したプロセスは正常に終わる" (
         Wait-Until { $second.HasExited -and $second.ExitCode -eq 0 } 5000
     )
+} $reset
+
+function New-ListingFixture([string]$Case) {
+    $folder = Join-Path $env:TEMP "tana-e2e\listing-$Case-$PID"
+    New-Item -ItemType Directory -Force -Path @(
+        (Join-Path $folder "b_folder"), (Join-Path $folder "a_folder")
+    ) -ErrorAction Stop | Out-Null
+    $dates = [ordered]@{
+        "report2.txt" = [datetime]::new(2026, 12, 10)
+        "report10.txt" = [datetime]::new(2026, 12, 11)
+        "memo.txt" = [datetime]::new(2025, 11, 20)
+        "hidden.txt" = [datetime]::new(2025, 11, 19)
+    }
+    foreach ($name in $dates.Keys) {
+        $file = Join-Path $folder $name
+        [IO.File]::WriteAllText($file, $name)
+        [IO.File]::SetLastWriteTime($file, $dates[$name])
+        if ($name -eq "hidden.txt") {
+            [IO.File]::SetAttributes($file, [IO.FileAttributes]::Hidden)
+        }
+    }
+    return $folder
+}
+
+function Get-ListingView {
+    $views = [regex]::Matches((Get-CaseLog), ($timePattern + '(view: [^\r\n]*)\r?$'))
+    if ($views.Count -gt 0) { return $views[$views.Count - 1].Groups[1].Value }
+    return ""
+}
+
+function Start-ListingTana([string]$Folder, [string]$File = "") {
+    $env:TANA_HOME_DIR = $Folder
+    $env:TANA_E2E = "1"
+    $arguments = if ($File) { @('"{0}"' -f (Join-Path $Folder $File)) } else { @() }
+    Start-App -Exe $Exe -ArgumentList $arguments -ReadyWhen {
+        @(Get-AppWindows).Count -eq 1 -and (Get-ListingView) -cmatch 'rows=.+$'
+    } | Out-Null
+    Focus-TanaWindow (@(Get-AppWindows)[0])
+}
+
+Invoke-Case "4 一覧の並べ替えと隠しファイル" {
+    $folder = New-ListingFixture "4"
+    $focused = Start-ListingTana $folder
+    Check "4 一覧の窓が前面にある" $focused
+    if (-not $focused) { return }
+
+    $prefix = '^view: 1 ' + [regex]::Escape($folder)
+    $named = ' sort=name-asc top=0 sel= rows=a_folder\|b_folder\|memo\.txt\|report2\.txt\|report10\.txt$'
+    $ready = Wait-Until { (Get-ListingView) -cmatch ($prefix + $named) } 10000
+    Check "4 名前順でフォルダーが先に並び, 数字は数として比べ, 隠しファイルを出さない" $ready
+    if (-not $ready) { return }
+
+    [E2E]::Press($VK.S, $VK.Ctrl)
+    $dated = ' sort=date-desc top=0 sel= rows=(?:a_folder\|b_folder|b_folder\|a_folder)\|report10\.txt\|report2\.txt\|memo\.txt$'
+    $sorted = Wait-Until { (Get-ListingView) -cmatch ($prefix + $dated) } 10000
+    Check "4 Ctrl+Sでフォルダーが先のまま, ファイルは更新日時の新しい順に並ぶ" $sorted
+    if (-not $sorted) { return }
+
+    [E2E]::Press($VK.H, $VK.Ctrl)
+    $withHidden = $dated.TrimEnd('$') + '\|hidden\.txt$'
+    Check "4 Ctrl+Hでhidden.txtが一覧に加わる" (
+        Wait-Until { (Get-ListingView) -cmatch ($prefix + $withHidden) } 10000
+    )
+    Save-Screen "Tana_listing" | Out-Null
+} $reset
+
+Invoke-Case "5 フォルダーへ入る 上へ戻る 履歴を移動する" {
+    $folder = New-ListingFixture "5"
+    $focused = Start-ListingTana $folder
+    Check "5 一覧の窓が前面にある" $focused
+    if (-not $focused) { return }
+
+    $prefix = '^view: 1 ' + [regex]::Escape($folder)
+    $inside = $prefix + '\\a_folder sort=name-asc top=0 sel= rows=$'
+    $parent = $prefix + ' sort=name-asc top=0 sel='
+    [E2E]::Press(0x24) # Home
+    $selected = Wait-Until { (Get-ListingView) -cmatch ($parent + 'a_folder rows=a_folder\|') } 10000
+    Check "5 Homeで先頭のa_folderを選ぶ" $selected
+    if (-not $selected) { return }
+
+    [E2E]::Press($VK.Enter)
+    $entered = Wait-Until { (Get-ListingView) -cmatch $inside } 10000
+    Check "5 Enterでa_folderに入る" $entered
+    if (-not $entered) { return }
+
+    [E2E]::Press($VK.Back)
+    $wentUp = Wait-Until { (Get-ListingView) -cmatch ($parent + 'a_folder rows=a_folder\|') } 10000
+    Check "5 Backspaceで親に戻り, a_folderを選ぶ" $wentUp
+    if (-not $wentUp) { return }
+
+    [E2E]::Press($VK.Left, $VK.Alt)
+    $wentBack = Wait-Until { (Get-ListingView) -cmatch $inside } 10000
+    Check "5 Alt+←でa_folderに戻る" $wentBack
+    if (-not $wentBack) { return }
+
+    [E2E]::Press($VK.Right, $VK.Alt)
+    Check "5 Alt+→で元のフォルダーに戻る" (
+        Wait-Until { (Get-ListingView) -cmatch ($parent + ' rows=a_folder\|') } 10000
+    )
+} $reset
+
+Invoke-Case "6 ファイルの引数から選択して既定のソフトで開く" {
+    $folder = New-ListingFixture "6"
+    $focused = Start-ListingTana $folder "memo.txt"
+    Check "6 一覧の窓が前面にある" $focused
+    if (-not $focused) { return }
+
+    $prefix = '^view: 1 ' + [regex]::Escape($folder)
+    $selected = Wait-Until {
+        (Get-ListingView) -cmatch ($prefix + ' sort=name-asc top=0 sel=memo\.txt rows=')
+    } 10000
+    Check "6 引数で渡したmemo.txtを選ぶ" $selected
+    if (-not $selected) { return }
+
+    $before = @(Get-Process notepad -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+    [E2E]::Press($VK.Enter)
+    Check "6 Enterでメモ帳のプロセスか窓が開く" (Wait-Until {
+        @(Get-Process notepad -ErrorAction SilentlyContinue | Where-Object {
+            $before -notcontains $_.Id -or $_.MainWindowTitle -like "*memo*"
+        }).Count -gt 0
+    } 10000)
 } $reset
 
 Complete-E2E -Logs @($log)

@@ -13,6 +13,8 @@ pub struct Palette {
     pub border: u32,
     pub border_faint: u32,
     pub field: u32,
+    pub selected: u32,
+    pub accent: u32,
 }
 
 pub const LIGHT: Palette = Palette {
@@ -24,6 +26,8 @@ pub const LIGHT: Palette = Palette {
     border: 0xD1CFC5,
     border_faint: 0xE8E6DC,
     field: 0xFFFFFF,
+    selected: 0xE8E6DC,
+    accent: 0xD97757,
 };
 
 pub const DARK: Palette = Palette {
@@ -35,6 +39,8 @@ pub const DARK: Palette = Palette {
     border: 0x3D3D3A,
     border_faint: 0x30302E,
     field: 0x2B2A28,
+    selected: 0x30302E,
+    accent: 0xD97757,
 };
 
 static DARK_ON: AtomicBool = AtomicBool::new(false);

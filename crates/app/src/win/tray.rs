@@ -181,10 +181,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         }
         WM_HANDOVER => {
             for request in state.requests.try_iter() {
-                let opened = super::open_forwarded_launch(request.launch);
+                let opened = super::log_open_result(request.target.and_then(super::open_target));
                 let _ = request.reply.send(opened);
             }
         }
+        super::icons::WM_ICONS_READY => super::redraw_icons(),
         WM_CLOSE => PostQuitMessage(0),
         WM_ENDSESSION if wp.0 != 0 => PostQuitMessage(0),
         WM_DESTROY => {

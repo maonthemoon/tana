@@ -1,6 +1,6 @@
 //! フォルダーの変更をまとめ, 一覧に反映する.
 
-use super::{Entry, Listing};
+use super::{Entry, Listing, Row};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::time::{Duration, Instant};
@@ -86,7 +86,7 @@ impl Listing {
         let mut before = BTreeMap::new();
         let mut set_entry = |name: OsString, entry: Option<Entry>| {
             let previous = match entry {
-                Some(entry) => self.entries.insert(name.clone(), entry),
+                Some(entry) => self.entries.insert(name.clone(), Row::new(entry)),
                 None => self.entries.remove(&name),
             };
             before.entry(name).or_insert(previous);
@@ -108,7 +108,7 @@ impl Listing {
             match (previous.as_ref(), self.entries.get(&name)) {
                 (None, Some(_)) => summary.added.push(name),
                 (Some(_), None) => summary.removed += 1,
-                (Some(old), Some(new)) if old != new => summary.modified += 1,
+                (Some(old), Some(new)) if old.entry() != new.entry() => summary.modified += 1,
                 _ => {}
             }
         }

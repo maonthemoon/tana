@@ -7,28 +7,46 @@ use std::path::{Path, PathBuf};
 pub fn folder_from_args(
     args: &[OsString],
     cwd: &Path,
-    mut ignored: impl FnMut(&OsStr),
+    ignored: impl FnMut(&OsStr),
 ) -> Option<PathBuf> {
-    let mut folder = None;
+    target_from_args(args, cwd, ignored).map(|target| target.folder)
+}
+
+pub struct LaunchTarget {
+    pub folder: PathBuf,
+    pub select: Option<OsString>,
+}
+
+pub fn target_from_args(
+    args: &[OsString],
+    cwd: &Path,
+    mut ignored: impl FnMut(&OsStr),
+) -> Option<LaunchTarget> {
+    let mut target = None;
     for arg in args {
-        if folder.is_none() && !arg.is_empty() && !arg.as_encoded_bytes().starts_with(b"-") {
-            let path = cwd.join(arg);
-            if let Ok(metadata) = path.metadata() {
-                if metadata.is_dir() {
-                    folder = Some(normalize(&path));
-                    continue;
-                }
-                if metadata.is_file() {
-                    folder = path.parent().map(normalize);
-                    if folder.is_some() {
-                        continue;
-                    }
-                }
+        if target.is_none() && !arg.is_empty() && !arg.as_encoded_bytes().starts_with(b"-") {
+            target = resolve(&cwd.join(arg));
+            if target.is_some() {
+                continue;
             }
         }
         ignored(arg);
     }
-    folder
+    target
+}
+
+fn resolve(path: &Path) -> Option<LaunchTarget> {
+    let metadata = path.metadata().ok()?;
+    if metadata.is_dir() {
+        Some(LaunchTarget { folder: normalize(path), select: None })
+    } else if metadata.is_file() {
+        Some(LaunchTarget {
+            folder: normalize(path.parent()?),
+            select: Some(path.file_name()?.to_os_string()),
+        })
+    } else {
+        None
+    }
 }
 
 fn normalize(path: &Path) -> PathBuf {

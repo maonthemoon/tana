@@ -1,12 +1,17 @@
 //! パス欄の枠, 列の見出し, 一覧の地, 下の帯をGDIで描く.
 
+use super::folder_view::FolderView;
 use super::theme::pal;
+use super::{icons, read_folder};
 use super::util::rgb;
+use tana_core::listing::{SortColumn, SortOrder};
 use tana_core::placement::scale;
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
+use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, SM_CXVSCROLL};
 
 pub fn font(dpi: u32) -> HFONT {
     let mut lf = LOGFONTW {
@@ -77,49 +82,160 @@ unsafe fn draw_text(hdc: HDC, text: &str, color: u32, mut rc: RECT, flags: DRAW_
     DrawTextW(hdc, &mut wide, &mut rc, flags | DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER);
 }
 
-pub fn paint(hwnd: HWND, font: HFONT, dpi: u32) {
+pub struct Layout {
+    pub rows_top: i32,
+    pub status_top: i32,
+    pub row_height: i32,
+    pub list_right: i32,
+    pub page: usize,
+    pub scrollbar: bool,
+    name_right: i32,
+    date_right: i32,
+    columns_right: i32,
+}
+
+impl Layout {
+    pub fn new(client: RECT, dpi: u32, count: usize) -> Self {
+        let s = |px| scale(px, dpi);
+        let rows_top = s(64);
+        let status_top = (client.bottom - s(28)).max(0);
+        let row_height = s(28).max(1);
+        let page = ((status_top - rows_top).max(0) / row_height).max(1) as usize;
+        let scrollbar = count > page && status_top > rows_top;
+        let bar_width = if scrollbar {
+            unsafe { GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) }
+        } else {
+            0
+        };
+        let list_right = (client.right - bar_width).max(0);
+        let columns_right = (list_right - s(14)).max(0);
+        let date_right = (columns_right - s(80)).max(0);
+        let name_right = (date_right - s(150)).max(0);
+        Self { rows_top, status_top, row_height, list_right, page, scrollbar,
+            name_right, date_right, columns_right }
+    }
+
+    pub fn header_column(&self, x: i32, y: i32, dpi: u32) -> Option<SortColumn> {
+        if y < scale(40, dpi) || y >= self.rows_top.min(self.status_top) {
+            return None;
+        }
+        if x < self.name_right {
+            Some(SortColumn::Name)
+        } else if x < self.date_right {
+            Some(SortColumn::Modified)
+        } else {
+            None
+        }
+    }
+
+    pub fn hit_row(&self, x: i32, y: i32, top: usize) -> Option<usize> {
+        (x >= 0 && x < self.list_right && y >= self.rows_top && y < self.status_top)
+            .then(|| top + ((y - self.rows_top) / self.row_height) as usize)
+    }
+}
+
+pub fn paint(hwnd: HWND, font: HFONT, dpi: u32, view: &FolderView) {
     unsafe {
         let mut ps = PAINTSTRUCT::default();
         let hdc = BeginPaint(hwnd, &mut ps);
         let mut client = RECT::default();
         if GetClientRect(hwnd, &mut client).is_ok() && client.right > 0 && client.bottom > 0 {
-            let s = |px| scale(px, dpi);
-            let colors = pal();
-            let old_font = SelectObject(hdc, font.into());
-            SetBkMode(hdc, TRANSPARENT);
-            fill(hdc, &client, colors.bg);
-            draw_path_frame(hdc, path_rect(client.right, dpi), dpi);
-
-            let pad = s(14);
-            let right = (client.right - pad).max(pad);
-            let size_left = (right - s(80)).max(pad);
-            let date_left = (size_left - s(150)).max(pad);
-            let status_top = (client.bottom - s(28)).max(0);
-            let head_bottom = s(64).min(status_top);
-            let head_top = s(40);
-            let line = s(1).max(1);
-            if head_bottom > head_top {
-                let col = |left, right| RECT { left, top: head_top, right, bottom: head_bottom };
-                draw_text(hdc, "Name", colors.text, col(s(44).min(date_left), date_left), DT_LEFT);
-                draw_text(hdc, "Modified", colors.text_secondary, col(date_left, size_left), DT_RIGHT);
-                draw_text(hdc, "Size", colors.text_secondary, col(size_left, right), DT_RIGHT);
-                let rule = RECT { top: head_bottom - line, bottom: head_bottom, ..client };
-                fill(hdc, &rule, colors.border_faint);
+            let buffer = CreateCompatibleDC(Some(hdc));
+            let bitmap = CreateCompatibleBitmap(hdc, client.right, client.bottom);
+            if buffer.is_invalid() || bitmap.is_invalid() {
+                draw(hdc, client, font, dpi, view);
+            } else {
+                let old = SelectObject(buffer, bitmap.into());
+                draw(buffer, client, font, dpi, view);
+                let r = ps.rcPaint;
+                let _ = BitBlt(hdc, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                    Some(buffer), r.left, r.top, SRCCOPY);
+                SelectObject(buffer, old);
             }
-
-            let status = RECT { top: status_top, ..client };
-            fill(hdc, &status, colors.bg_subtle);
-            let rule = RECT { bottom: (status_top + line).min(client.bottom), ..status };
-            fill(hdc, &rule, colors.border_faint);
-            draw_text(
-                hdc,
-                "Ready",
-                colors.text_tertiary,
-                RECT { left: pad, right, ..status },
-                DT_LEFT,
-            );
-            SelectObject(hdc, old_font);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(buffer);
         }
         let _ = EndPaint(hwnd, &ps);
+    }
+}
+
+unsafe fn draw(hdc: HDC, client: RECT, font: HFONT, dpi: u32, view: &FolderView) {
+    let s = |px| scale(px, dpi);
+    let colors = pal();
+    let layout = Layout::new(client, dpi, view.rows.len());
+    let old_font = SelectObject(hdc, font.into());
+    SetBkMode(hdc, TRANSPARENT);
+    fill(hdc, &client, colors.bg);
+    draw_path_frame(hdc, path_rect(client.right, dpi), dpi);
+
+    let line = s(1).max(1);
+    let head_bottom = layout.rows_top.min(layout.status_top);
+    let head_top = s(40);
+    let label = |name, column| {
+        if view.sort.column() != column {
+            return String::from(name);
+        }
+        let arrow = match view.sort {
+            SortOrder::NameAscending | SortOrder::ModifiedAscending => '▲',
+            SortOrder::NameDescending | SortOrder::ModifiedDescending => '▼',
+        };
+        format!("{name} {arrow}")
+    };
+    if head_bottom > head_top {
+        let col = |left, right| RECT { left, top: head_top, right, bottom: head_bottom };
+        draw_text(hdc, &label("Name", SortColumn::Name), colors.text,
+            col(s(44), layout.name_right), DT_LEFT | DT_END_ELLIPSIS);
+        draw_text(hdc, &label("Modified", SortColumn::Modified), colors.text_secondary,
+            col(layout.name_right, layout.date_right), DT_RIGHT);
+        draw_text(hdc, "Size", colors.text_secondary,
+            col(layout.date_right, layout.columns_right), DT_RIGHT);
+        fill(hdc, &RECT { top: head_bottom - line, bottom: head_bottom, ..client }, colors.border_faint);
+    }
+
+    if layout.status_top > layout.rows_top {
+        let saved = SaveDC(hdc);
+        IntersectClipRect(hdc, 0, layout.rows_top, layout.list_right, layout.status_top);
+        draw_rows(hdc, &layout, dpi, view);
+        let _ = RestoreDC(hdc, saved);
+    }
+
+    let status = RECT { top: layout.status_top, ..client };
+    fill(hdc, &status, colors.bg_subtle);
+    let rule = RECT { bottom: (layout.status_top + line).min(client.bottom), ..status };
+    fill(hdc, &rule, colors.border_faint);
+    draw_text(hdc, &view.status(), colors.text_tertiary,
+        RECT { left: s(14), right: client.right - s(14), ..status }, DT_LEFT | DT_END_ELLIPSIS);
+    SelectObject(hdc, old_font);
+}
+
+unsafe fn draw_rows(hdc: HDC, layout: &Layout, dpi: u32, view: &FolderView) {
+    let s = |px| scale(px, dpi);
+    let colors = pal();
+    let year = i32::from(GetLocalTime().wYear);
+    for (offset, row) in view.rows.iter().skip(view.scroll.top()).take(layout.page + 1).enumerate() {
+        let top = layout.rows_top + offset as i32 * layout.row_height;
+        if top >= layout.status_top {
+            break;
+        }
+        let entry = row.entry();
+        let bottom = top + layout.row_height;
+        let column = |left, right| RECT { left, top, right, bottom };
+        if view.selection.contains(&entry.name) {
+            fill(hdc, &column(0, layout.list_right), colors.selected);
+            fill(hdc, &RECT {
+                left: s(4), right: s(7), top: top + s(6), bottom: bottom - s(6),
+            }, colors.accent);
+        }
+        let name_color = if entry.dimmed() { colors.text_tertiary } else { colors.text };
+        let icon_size = s(20);
+        icons::draw(hdc, entry, s(14), top + (layout.row_height - icon_size) / 2, icon_size);
+        draw_text(hdc, &entry.name.to_string_lossy(), name_color,
+            column(s(44), layout.name_right - s(8)), DT_LEFT | DT_END_ELLIPSIS);
+        if let Some(date) = entry.modified.and_then(read_folder::local_date) {
+            draw_text(hdc, &date.format(year), colors.text_tertiary,
+                column(layout.name_right, layout.date_right), DT_RIGHT);
+        }
+        draw_text(hdc, &entry.size_text(), colors.text_tertiary,
+            column(layout.date_right, layout.columns_right), DT_RIGHT);
     }
 }

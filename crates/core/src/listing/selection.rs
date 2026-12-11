@@ -1,6 +1,7 @@
 //! 行の選択と, 項目が増減したときのスクロール位置.
 
 use super::Entry;
+use std::borrow::Borrow;
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 
@@ -32,6 +33,19 @@ impl Selection {
         self.focus.as_deref()
     }
 
+    pub fn len(&self) -> usize {
+        self.names.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+
+    pub fn index_in(&self, rows: &[impl Borrow<Entry>]) -> Option<usize> {
+        let focus = self.focused()?;
+        rows.iter().position(|row| row.borrow().name == focus)
+    }
+
     /// 並べ替えや読み直しのあとに, なくなった名前だけを外す.
     pub fn retain(&mut self, exists: impl Fn(&OsStr) -> bool) {
         self.names.retain(|name| exists(name));
@@ -44,23 +58,23 @@ impl Selection {
     }
 
     /// 読み込みが済んだあとに, 引数で指定されたファイルや上の階層で元いたフォルダーを選ぶ.
-    pub fn select_name(&mut self, rows: &[&Entry], name: &OsStr) {
-        if let Some(index) = rows.iter().position(|entry| entry.name == name) {
+    pub fn select_name(&mut self, rows: &[impl Borrow<Entry>], name: &OsStr) {
+        if let Some(index) = rows.iter().position(|entry| entry.borrow().name == name) {
             self.apply(rows, SelectionAction::Select(index));
         }
     }
 
-    pub fn apply(&mut self, rows: &[&Entry], action: SelectionAction) {
+    pub fn apply(&mut self, rows: &[impl Borrow<Entry>], action: SelectionAction) {
         let Some(last) = rows.len().checked_sub(1) else {
             return;
         };
-        let index_of = |name: &OsStr| rows.iter().position(|row| row.name == name);
+        let index_of = |name: &OsStr| rows.iter().position(|row| row.borrow().name == name);
         let focus = || self.focus.as_deref().and_then(index_of);
         let (index, extend) = match action {
             SelectionAction::Select(index) => (index, false),
             SelectionAction::ExtendTo(index) => (index, true),
             SelectionAction::Toggle(index) => {
-                if let Some(row) = rows.get(index) {
+                if let Some(row) = rows.get(index).map(Borrow::borrow) {
                     if !self.names.remove(&row.name) {
                         self.names.insert(row.name.clone());
                     }
@@ -74,15 +88,15 @@ impl Selection {
             SelectionAction::Home => (0, false),
             SelectionAction::End => (last, false),
             SelectionAction::All => {
-                self.names = rows.iter().map(|entry| entry.name.clone()).collect();
+                self.names = rows.iter().map(|entry| entry.borrow().name.clone()).collect();
                 if focus().is_none() {
-                    self.anchor = Some(rows[0].name.clone());
+                    self.anchor = Some(rows[0].borrow().name.clone());
                     self.focus = self.anchor.clone();
                 }
                 return;
             }
         };
-        let Some(row) = rows.get(index) else {
+        let Some(row) = rows.get(index).map(Borrow::borrow) else {
             return;
         };
         let anchor = if extend {
@@ -90,11 +104,11 @@ impl Selection {
         } else {
             index
         };
-        self.anchor = Some(rows[anchor].name.clone());
+        self.anchor = Some(rows[anchor].borrow().name.clone());
         self.focus = Some(row.name.clone());
         self.names = rows[anchor.min(index)..=anchor.max(index)]
             .iter()
-            .map(|entry| entry.name.clone())
+            .map(|entry| entry.borrow().name.clone())
             .collect();
     }
 }
@@ -106,19 +120,22 @@ pub struct Viewport {
 }
 
 impl Viewport {
-    pub fn capture(rows: &[&Entry], selection: &Selection, top: usize) -> Self {
-        let selected = rows
-            .iter()
-            .enumerate()
-            .find(|(_, entry)| selection.contains(&entry.name))
-            .map(|(index, entry)| (index, entry.name.clone()));
+    pub fn capture(rows: &[impl Borrow<Entry>], selection: &Selection, top: usize) -> Self {
+        let selected = if selection.is_empty() {
+            None
+        } else {
+            rows.iter()
+                .enumerate()
+                .find(|(_, row)| selection.contains(&(*row).borrow().name))
+                .map(|(index, row)| (index, row.borrow().name.clone()))
+        };
         Self { top, selected }
     }
 
-    pub fn restore(&self, rows: &[&Entry], visible_count: usize) -> usize {
+    pub fn restore(&self, rows: &[impl Borrow<Entry>], visible_count: usize) -> usize {
         let mut top = self.top;
         if let Some((old_index, name)) = &self.selected {
-            if let Some(new_index) = rows.iter().position(|entry| &entry.name == name) {
+            if let Some(new_index) = rows.iter().position(|entry| &entry.borrow().name == name) {
                 top = if new_index >= *old_index {
                     top.saturating_add(new_index - old_index)
                 } else {
@@ -127,5 +144,30 @@ impl Viewport {
             }
         }
         top.min(rows.len().saturating_sub(visible_count))
+    }
+}
+
+/// 一覧の先頭行. 窓に行が入り切らない高さでも, 1行を単位に移動する.
+#[derive(Default)]
+pub struct ScrollPosition {
+    top: usize,
+}
+
+impl ScrollPosition {
+    pub fn top(&self) -> usize {
+        self.top
+    }
+
+    pub fn set(&mut self, top: usize, rows: usize, page: usize) {
+        self.top = top.min(rows.saturating_sub(page.max(1)));
+    }
+
+    pub fn by(&mut self, delta: isize, rows: usize, page: usize) {
+        self.set(self.top.saturating_add_signed(delta), rows, page);
+    }
+
+    pub fn reveal(&mut self, index: usize, rows: usize, page: usize) {
+        let first_with_index = index.saturating_add(1).saturating_sub(page.max(1));
+        self.set(self.top.clamp(first_with_index, index), rows, page);
     }
 }

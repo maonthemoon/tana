@@ -2,18 +2,27 @@
 
 mod dark;
 mod diag;
+mod folder_view;
 mod handover;
+mod icons;
+mod list_input;
+mod open_file;
 mod paint;
+mod read_folder;
 mod single_instance;
 mod theme;
 mod tray;
 mod util;
 
 use std::cell::{Cell, RefCell};
+use std::ffi::OsString;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::rc::Rc;
-use tana_core::launch::folder_from_args;
+use folder_view::{FolderView, LOADING_TIMER, READ_TIMER};
+use list_input::WM_HIDDEN_CHANGED;
+use read_folder::WM_FOLDER_READ;
+use tana_core::launch::{target_from_args, LaunchTarget};
 use tana_core::placement::{initial_window_rect, Rect};
 use windows::core::{w, Error, PCWSTR, Result};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -26,7 +35,7 @@ use windows::Win32::UI::HiDpi::{
     MDT_EFFECTIVE_DPI,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_CONTROL, VK_N, VK_SHIFT, VK_W,
+    GetKeyState, SetFocus, VK_CONTROL, VK_N, VK_SHIFT, VK_W,
 };
 use windows::Win32::UI::Shell::{SHGetKnownFolderPath, FOLDERID_Downloads, KF_FLAG_DONT_VERIFY};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -38,12 +47,16 @@ const WINDOW_CLASS: PCWSTR = w!("TanaWindow");
 thread_local! {
     // 前面にした順. 最後に使った窓を閉じたら, その前の窓が末尾に残る.
     static WINDOWS: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
+    static SHOW_HIDDEN: Cell<bool> = const { Cell::new(false) };
     static NEXT_NUMBER: Cell<u32> = const { Cell::new(1) };
 }
 
 struct Window {
     number: u32,
-    folder: PathBuf,
+    view: RefCell<FolderView>,
+    e2e: bool,
+    scrollbar: Cell<HWND>,
+    last_click: Cell<Option<OsString>>,
     dpi: Cell<u32>,
     edit: Cell<HWND>,
     font: Cell<HFONT>,
@@ -99,7 +112,7 @@ unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Laun
         hCursor: LoadCursorW(None, IDC_ARROW)?,
         lpfnWndProc: Some(window_proc),
         lpszClassName: WINDOW_CLASS,
-        style: CS_HREDRAW | CS_VREDRAW,
+        style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
         ..Default::default()
     }) == 0
     {
@@ -109,8 +122,9 @@ unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Laun
     theme::update_from_windows();
     let (requests, incoming) = std::sync::mpsc::channel();
     let tray = tray::Tray::new(instance, incoming)?;
+    icons::initialize(tray.hwnd);
     handover::serve(primary, tray.hwnd, requests)?;
-    open_window(launch_folder(&launch)?)?;
+    create_window(launch_target(&launch)?)?;
     let result = message_loop();
     let windows = WINDOWS.with(|windows| windows.borrow().clone());
     for hwnd in windows {
@@ -119,13 +133,14 @@ unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Laun
     result
 }
 
-fn launch_folder(launch: &handover::Launch) -> Result<PathBuf> {
-    if let Some(folder) = folder_from_args(&launch.args, &launch.cwd, |arg| {
+fn launch_target(launch: &handover::Launch) -> Result<LaunchTarget> {
+    if let Some(mut target) = target_from_args(&launch.args, &launch.cwd, |arg| {
         diag::log(&format!("args: ignored {}", arg.to_string_lossy()));
     }) {
-        full_path(&folder)
+        target.folder = full_path(&target.folder)?;
+        Ok(target)
     } else {
-        start_folder()
+        Ok(LaunchTarget { folder: start_folder()?, select: None })
     }
 }
 
@@ -140,10 +155,10 @@ fn full_path(path: &std::path::Path) -> Result<PathBuf> {
     Ok(PathBuf::from(std::ffi::OsString::from_wide(&output)))
 }
 
-fn open_forwarded_launch(launch: handover::Launch) -> bool {
+fn forwarded_target(launch: handover::Launch) -> Result<LaunchTarget> {
     let args: Vec<_> = launch.args.iter().map(|arg| arg.to_string_lossy()).collect();
     diag::log(&format!("handover: {}", args.join(" ")));
-    log_open_result(launch_folder(&launch).and_then(open_window))
+    launch_target(&launch)
 }
 
 fn open_default_window() {
@@ -171,16 +186,24 @@ unsafe fn show_last_window() {
 }
 
 fn open_window(folder: PathBuf) -> Result<()> {
-    unsafe { create_window(folder) }
+    open_target(LaunchTarget { folder, select: None })
 }
 
-unsafe fn create_window(folder: PathBuf) -> Result<()> {
+fn open_target(target: LaunchTarget) -> Result<()> {
+    unsafe { create_window(target) }
+}
+
+unsafe fn create_window(target: LaunchTarget) -> Result<()> {
     let instance = HINSTANCE(GetModuleHandleW(None)?.0);
-    let title = wide_os(folder.file_name().unwrap_or(folder.as_os_str()));
+    let view = FolderView::new(&target.folder, target.select);
+    let title = view.title();
     let (rect, dpi) = startup_placement()?;
     let window = Rc::new(Window {
         number: NEXT_NUMBER.get(),
-        folder,
+        view: RefCell::new(view),
+        e2e: std::env::var_os("TANA_E2E").is_some_and(|value| value == "1"),
+        scrollbar: Cell::default(),
+        last_click: Cell::default(),
         dpi: Cell::new(dpi),
         edit: Cell::default(),
         font: Cell::default(),
@@ -205,10 +228,15 @@ unsafe fn create_window(folder: PathBuf) -> Result<()> {
     diag::log(&format!(
         "window: open {} {}",
         window.number,
-        window.folder.display()
+        window.view.borrow().folder().display()
     ));
+    window.view.borrow_mut().start(hwnd);
+    window.refresh_list(hwnd);
     let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
     let _ = SetForegroundWindow(hwnd);
+    if GetForegroundWindow() == hwnd {
+        let _ = SetFocus(Some(hwnd));
+    }
     Ok(())
 }
 
@@ -229,28 +257,54 @@ unsafe fn message_loop() -> Result<()> {
 }
 
 unsafe fn handle_window_shortcut(msg: &MSG) -> bool {
-    // EDITにフォーカスがあっても, ショートカットは親の窓に届ける.
-    let key = msg.wParam.0;
-    if msg.message != WM_KEYDOWN
-        || (key != VK_W.0 as usize && key != VK_N.0 as usize)
-        || GetKeyState(VK_CONTROL.0 as i32) >= 0
-        || GetKeyState(VK_SHIFT.0 as i32) < 0
-    {
+    if !matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
         return false;
     }
     let hwnd = GetAncestor(msg.hwnd, GA_ROOT);
     if !WINDOWS.with(|windows| windows.borrow().contains(&hwnd)) {
         return false;
     }
-    if key == VK_W.0 as usize {
-        SendMessageW(hwnd, WM_CLOSE, None, None);
-    } else {
-        let window = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Window;
-        if let Some(window) = window.as_ref() {
-            log_open_result(open_window(window.folder.clone()));
+    let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Window;
+    if state.is_null() {
+        return false;
+    }
+    Rc::increment_strong_count(state);
+    let window = Rc::from_raw(state);
+    // 編集欄にフォーカスがあっても窓のショートカットは使える.
+    if msg.message == WM_KEYDOWN
+        && GetKeyState(VK_CONTROL.0 as i32) < 0
+        && GetKeyState(VK_SHIFT.0 as i32) >= 0
+    {
+        if msg.wParam.0 == VK_W.0 as usize {
+            SendMessageW(hwnd, WM_CLOSE, None, None);
+            return true;
+        }
+        if msg.wParam.0 == VK_N.0 as usize {
+            let folder = window.view.borrow().folder().to_path_buf();
+            log_open_result(open_window(folder));
+            return true;
         }
     }
-    true
+    window.on_list_key(hwnd, msg)
+}
+
+unsafe fn redraw_icons() {
+    if icons::receive() {
+        for hwnd in WINDOWS.with(|windows| windows.borrow().clone()) {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+    }
+}
+
+fn show_hidden() -> bool {
+    SHOW_HIDDEN.get()
+}
+
+unsafe fn toggle_hidden() {
+    SHOW_HIDDEN.set(!show_hidden());
+    for hwnd in WINDOWS.with(|windows| windows.borrow().clone()) {
+        SendMessageW(hwnd, WM_HIDDEN_CHANGED, None, None);
+    }
 }
 
 fn start_folder() -> Result<PathBuf> {
@@ -318,7 +372,7 @@ unsafe extern "system" fn window_proc(
     let window = Rc::from_raw(state);
     match msg {
         WM_CREATE => {
-            let path = wide_os(window.folder.as_os_str());
+            let path = wide_os(window.view.borrow().folder().as_os_str());
             let instance = (*(lp.0 as *const CREATESTRUCTW)).hInstance;
             let Ok(edit) = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
@@ -336,7 +390,21 @@ unsafe extern "system" fn window_proc(
             ) else {
                 return LRESULT(-1);
             };
+            let Ok(scrollbar) = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("SCROLLBAR"),
+                w!(""),
+                WS_CHILD | WINDOW_STYLE(SBS_VERT as u32),
+                0, 0, 0, 0,
+                Some(hwnd),
+                None,
+                Some(instance),
+                None,
+            ) else {
+                return LRESULT(-1);
+            };
             window.edit.set(edit);
+            window.scrollbar.set(scrollbar);
             window.update_font();
             window.update_edit_brush();
             dark::apply(hwnd);
@@ -345,6 +413,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_SIZE => {
             window.layout(hwnd);
+            window.refresh_list(hwnd);
             LRESULT(0)
         }
         WM_DPICHANGED => {
@@ -361,7 +430,7 @@ unsafe extern "system" fn window_proc(
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
             window.layout(hwnd);
-            let _ = InvalidateRect(Some(hwnd), None, false);
+            window.refresh_list(hwnd);
             LRESULT(0)
         }
         WM_SETTINGCHANGE | WM_THEMECHANGED => {
@@ -388,10 +457,57 @@ unsafe extern "system" fn window_proc(
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
-            paint::paint(hwnd, window.font.get(), window.dpi.get());
+            paint::paint(hwnd, window.font.get(), window.dpi.get(), &window.view.borrow());
             LRESULT(0)
         }
+        WM_FOLDER_READ => {
+            window.view.borrow_mut().schedule_read(hwnd, wp.0);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == READ_TIMER => {
+            let page = window.list_layout(hwnd).page;
+            if window.view.borrow_mut().receive(hwnd, window.number, show_hidden(), page) {
+                window.refresh_list(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == LOADING_TIMER => {
+            if window.view.borrow_mut().loading_timeout(hwnd) {
+                window.refresh_list(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_HIDDEN_CHANGED => {
+            window.view.borrow_mut().clear_revealed();
+            window.update_rows(hwnd);
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            window.on_list_click(hwnd, wp, lp, msg == WM_LBUTTONDBLCLK);
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            window.on_wheel(hwnd, (wp.0 >> 16) as i16);
+            LRESULT(0)
+        }
+        WM_VSCROLL if lp.0 == window.scrollbar.get().0 as isize => {
+            window.on_scroll(hwnd, SCROLLBAR_COMMAND(util::loword(wp.0).into()));
+            LRESULT(0)
+        }
+        WM_XBUTTONUP => {
+            window.on_mouse_history(hwnd, (wp.0 >> 16) as u16 == XBUTTON2);
+            LRESULT(1)
+        }
+        // APPCOMMAND_BROWSER_BACKWARD / APPCOMMAND_BROWSER_FORWARD
+        WM_APPCOMMAND => match (lp.0 >> 16) & 0x0fff {
+            command @ (1 | 2) => {
+                window.on_mouse_history(hwnd, command == 2);
+                LRESULT(1)
+            }
+            _ => DefWindowProcW(hwnd, msg, wp, lp),
+        },
         WM_DESTROY => {
+            window.view.borrow_mut().cancel(hwnd);
             if !window.edit.get().is_invalid() {
                 diag::log(&format!("window: close {}", window.number));
             }
@@ -402,6 +518,16 @@ unsafe extern "system" fn window_proc(
 }
 
 impl Window {
+    unsafe fn update_path(&self, hwnd: HWND) {
+        let (path, title) = {
+            let view = self.view.borrow();
+            (wide_os(view.folder().as_os_str()), view.title())
+        };
+        self.last_click.take();
+        let _ = SetWindowTextW(hwnd, PCWSTR(title.as_ptr()));
+        let _ = SetWindowTextW(self.edit.get(), PCWSTR(path.as_ptr()));
+    }
+
     unsafe fn layout(&self, hwnd: HWND) {
         let edit = self.edit.get();
         let mut client = RECT::default();

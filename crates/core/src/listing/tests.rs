@@ -4,7 +4,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use hikidashi_core::migemo::Dict;
 use super::{
     AppliedChanges, Attributes, Change, ChangeBatcher, Entry, Listing, LocalDateTime, NameFilter,
-    PendingChanges, Selection, SelectionAction, SortColumn, SortOrder, Update, ViewOptions, Viewport,
+    PendingChanges, ScrollPosition, Selection, SelectionAction, SortColumn, SortOrder, Update, ViewOptions, Viewport,
 };
 use crate::navigation::{Backspace, Navigation};
 
@@ -380,4 +380,36 @@ fn viewport_keeps_top_without_selection_and_clamps_after_removals() {
     assert_eq!(unselected.restore(&rows, 7), 1);
     assert_eq!(unselected.restore(&rows, 9), 0);
     assert_eq!(selected.restore(&rows, 4), 0);
+}
+
+
+#[test]
+fn merges_new_batches_into_the_visible_order() {
+    let mut list = Listing::default();
+    let mut rows = Vec::new();
+    let options = ViewOptions::default();
+    let filter = NameFilter::new("", None);
+    list.extend_view(&mut rows, vec![file("report10"), file("report2")], options, &filter);
+    list.extend_view(&mut rows, vec![
+        file("report12"),
+        file("report4"),
+        entry("folder", 0x10, 0, 0),
+        entry("hidden.txt", 0x2, 0, 0),
+    ], options, &filter);
+    let displayed: Vec<_> = rows.iter().map(|row| row.entry().name.to_str().unwrap()).collect();
+    assert_eq!(displayed, ["folder", "report2", "report4", "report10", "report12"]);
+    assert!(list.contains(OsStr::new("hidden.txt")));
+}
+
+#[test]
+fn keeps_the_active_row_in_view_and_stops_scrolling_at_the_end() {
+    let mut scroll = ScrollPosition::default();
+    scroll.reveal(99, 100, 12);
+    assert_eq!(scroll.top(), 88);
+    scroll.by(12, 100, 12);
+    assert_eq!(scroll.top(), 88);
+    scroll.reveal(30, 100, 12);
+    assert_eq!(scroll.top(), 30);
+    scroll.by(-120, 100, 12);
+    assert_eq!(scroll.top(), 0);
 }

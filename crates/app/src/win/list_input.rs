@@ -1,0 +1,273 @@
+//! 一覧に対するキー, マウス, スクロールバーの操作.
+
+use super::{open_file, paint, show_hidden, toggle_hidden, Window};
+use std::ffi::OsString;
+use tana_core::listing::{ScrollPosition, SelectionAction};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::Controls::SetScrollInfo;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+pub const WM_HIDDEN_CHANGED: u32 = WM_APP + 5;
+
+enum Move {
+    Up,
+    Back,
+    Forward,
+    Backspace,
+}
+
+impl Window {
+    pub unsafe fn list_layout(&self, hwnd: HWND) -> paint::Layout {
+        let mut client = RECT::default();
+        let _ = GetClientRect(hwnd, &mut client);
+        paint::Layout::new(client, self.dpi.get(), self.view.borrow().rows.len())
+    }
+
+    pub unsafe fn refresh_list(&self, hwnd: HWND) {
+        let layout = self.list_layout(hwnd);
+        let (count, pos) = {
+            let mut view = self.view.borrow_mut();
+            let count = view.rows.len();
+            let pos = view.scroll.top();
+            view.scroll.set(pos, count, layout.page);
+            if self.e2e {
+                view.log_view(self.number);
+            }
+            (count, view.scroll.top())
+        };
+        let bar = self.scrollbar.get();
+        if !bar.is_invalid() {
+            if layout.scrollbar {
+                let mut client = RECT::default();
+                let _ = GetClientRect(hwnd, &mut client);
+                let _ = SetWindowPos(bar, None, layout.list_right, layout.rows_top,
+                    client.right - layout.list_right, layout.status_top - layout.rows_top,
+                    SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
+                SetScrollInfo(bar, SB_CTL, &SCROLLINFO {
+                    cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+                    fMask: SIF_RANGE | SIF_PAGE | SIF_POS,
+                    nMax: count.saturating_sub(1).min(i32::MAX as usize) as i32,
+                    nPage: layout.page as u32,
+                    nPos: pos.min(i32::MAX as usize) as i32,
+                    ..Default::default()
+                }, true);
+            } else {
+                let _ = ShowWindow(bar, SW_HIDE);
+            }
+        }
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+
+    unsafe fn select_row(&self, hwnd: HWND, action: SelectionAction) {
+        let page = self.list_layout(hwnd).page;
+        self.view.borrow_mut().select(action, page);
+        self.refresh_list(hwnd);
+    }
+
+    unsafe fn scroll(&self, hwnd: HWND, action: impl FnOnce(&mut ScrollPosition, usize, usize)) {
+        let page = self.list_layout(hwnd).page;
+        let changed = {
+            let mut view = self.view.borrow_mut();
+            let count = view.rows.len();
+            let old = view.scroll.top();
+            action(&mut view.scroll, count, page);
+            old != view.scroll.top()
+        };
+        if changed {
+            self.refresh_list(hwnd);
+        }
+    }
+
+    pub unsafe fn on_scroll(&self, hwnd: HWND, command: SCROLLBAR_COMMAND) {
+        let mut info = SCROLLINFO {
+            cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_TRACKPOS,
+            ..Default::default()
+        };
+        if matches!(command, SB_THUMBTRACK | SB_THUMBPOSITION)
+            && GetScrollInfo(self.scrollbar.get(), SB_CTL, &mut info).is_err()
+        {
+            return;
+        }
+        self.scroll(hwnd, |scroll, rows, page| match command {
+            SB_LINEUP => scroll.by(-1, rows, page),
+            SB_LINEDOWN => scroll.by(1, rows, page),
+            SB_PAGEUP => scroll.by(-(page as isize), rows, page),
+            SB_PAGEDOWN => scroll.by(page as isize, rows, page),
+            SB_TOP => scroll.set(0, rows, page),
+            SB_BOTTOM => scroll.set(rows, rows, page),
+            SB_THUMBTRACK | SB_THUMBPOSITION => scroll.set(info.nTrackPos.max(0) as usize, rows, page),
+            _ => {}
+        });
+    }
+
+    pub unsafe fn on_wheel(&self, hwnd: HWND, delta: i16) {
+        let mut lines = 3u32;
+        let _ = SystemParametersInfoW(
+            SPI_GETWHEELSCROLLLINES, 0, Some(std::ptr::from_mut(&mut lines).cast()), Default::default(),
+        );
+        let steps = {
+            let mut view = self.view.borrow_mut();
+            let delta = view.wheel_remainder + i32::from(delta);
+            view.wheel_remainder = delta % WHEEL_DELTA as i32;
+            delta / WHEEL_DELTA as i32
+        };
+        self.scroll(hwnd, |scroll, rows, page| {
+            let lines = if lines == u32::MAX { page as isize } else { lines as isize };
+            scroll.by(lines.saturating_mul(-(steps as isize)), rows, page);
+        });
+    }
+
+    unsafe fn restart_view(&self, hwnd: HWND, select: Option<OsString>) {
+        self.view.borrow_mut().restart(hwnd, select);
+        self.update_path(hwnd);
+        self.refresh_list(hwnd);
+    }
+
+    unsafe fn navigate(&self, hwnd: HWND, movement: Move) {
+        let (changed, selection, filter_changed) = {
+            let mut view = self.view.borrow_mut();
+            let navigation = &mut view.navigation;
+            match movement {
+                Move::Back => (navigation.back(), None, false),
+                Move::Forward => (navigation.forward(), None, false),
+                Move::Backspace if navigation.erase_filter_char() => (false, None, true),
+                Move::Up | Move::Backspace => {
+                    let select = navigation.up_path();
+                    (select.is_some(), select, false)
+                }
+            }
+        };
+        if changed {
+            self.restart_view(hwnd, selection);
+        } else if filter_changed {
+            self.update_rows(hwnd);
+        }
+    }
+
+    pub unsafe fn open_focused(&self, hwnd: HWND) {
+        let (path, folder) = {
+            let view = self.view.borrow();
+            let Some(entry) = view.focused() else { return };
+            (view.selected_path(entry), entry.attributes.directory)
+        };
+        if folder {
+            if self.view.borrow_mut().navigation.open_path(path.as_os_str()) {
+                self.restart_view(hwnd, None);
+            }
+        } else {
+            open_file::open(path);
+        }
+    }
+
+    pub unsafe fn update_rows(&self, hwnd: HWND) {
+        let page = self.list_layout(hwnd).page;
+        self.view.borrow_mut().update_rows(show_hidden(), page);
+        self.refresh_list(hwnd);
+    }
+
+    pub unsafe fn on_list_click(&self, hwnd: HWND, button: WPARAM, point: LPARAM, double: bool) {
+        let _ = SetFocus(Some(hwnd));
+        let layout = self.list_layout(hwnd);
+        let x = point.0 as i16 as i32;
+        let y = (point.0 >> 16) as i16 as i32;
+        if let Some(column) = layout.header_column(x, y, self.dpi.get()) {
+            let mut view = self.view.borrow_mut();
+            view.sort = view.sort.select_column(column);
+            drop(view);
+            self.update_rows(hwnd);
+            self.last_click.take();
+            return;
+        }
+        let (index, name) = {
+            let view = self.view.borrow();
+            let Some(index) = layout.hit_row(x, y, view.scroll.top()) else {
+                self.last_click.take();
+                return;
+            };
+            let Some(entry) = view.row(index) else {
+                self.last_click.take();
+                return;
+            };
+            (index, entry.name.clone())
+        };
+        let action = if button.0 & 4 != 0 { // MK_SHIFT
+            SelectionAction::ExtendTo(index)
+        } else if button.0 & 8 != 0 { // MK_CONTROL
+            SelectionAction::Toggle(index)
+        } else {
+            SelectionAction::Select(index)
+        };
+        let single = action == SelectionAction::Select(index);
+        if double && single {
+            if self.last_click.take().as_ref() == Some(&name) {
+                self.view.borrow_mut().select_from_mouse(action);
+                self.refresh_list(hwnd);
+                self.open_focused(hwnd);
+            }
+        } else {
+            self.last_click.set(single.then_some(name));
+            self.view.borrow_mut().select_from_mouse(action);
+            self.refresh_list(hwnd);
+        }
+    }
+
+    pub unsafe fn on_mouse_history(&self, hwnd: HWND, forward: bool) {
+        self.navigate(hwnd, if forward { Move::Forward } else { Move::Back });
+    }
+
+    pub unsafe fn on_list_key(&self, hwnd: HWND, msg: &MSG) -> bool {
+        let key = VIRTUAL_KEY(msg.wParam.0 as u16);
+        let held = |key: VIRTUAL_KEY| GetKeyState(key.0 as i32) < 0;
+        let ctrl = held(VK_CONTROL);
+        let shift = held(VK_SHIFT);
+        let alt = held(VK_MENU);
+        if alt && !ctrl && !shift {
+            let movement = match key {
+                VK_UP => Move::Up,
+                VK_LEFT => Move::Back,
+                VK_RIGHT => Move::Forward,
+                _ => return false,
+            };
+            self.navigate(hwnd, movement);
+            return true;
+        }
+        if ctrl && !shift && !alt {
+            match key {
+                VK_S => {
+                    let mut view = self.view.borrow_mut();
+                    view.sort = view.sort.switch_column();
+                    drop(view);
+                    self.update_rows(hwnd);
+                    return true;
+                }
+                VK_H => {
+                    // キーを押したままにしても隠しファイルの表示を繰り返し切り替えない.
+                    if msg.lParam.0 & (1 << 30) == 0 {
+                        toggle_hidden();
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if alt || (msg.hwnd == self.edit.get() && key != VK_BACK) {
+            return false;
+        }
+        match (key, ctrl, shift) {
+            (VK_BACK, false, false) => self.navigate(hwnd, Move::Backspace),
+            (VK_RETURN, false, false) => self.open_focused(hwnd),
+            (VK_UP, false, _) => self.select_row(hwnd, SelectionAction::Up { extend: shift }),
+            (VK_DOWN, false, _) => self.select_row(hwnd, SelectionAction::Down { extend: shift }),
+            (VK_HOME, false, false) => self.select_row(hwnd, SelectionAction::Home),
+            (VK_END, false, false) => self.select_row(hwnd, SelectionAction::End),
+            (VK_A, true, false) => self.select_row(hwnd, SelectionAction::All),
+            (VK_PRIOR, false, false) => self.on_scroll(hwnd, SB_PAGEUP),
+            (VK_NEXT, false, false) => self.on_scroll(hwnd, SB_PAGEDOWN),
+            _ => return false,
+        }
+        true
+    }
+}

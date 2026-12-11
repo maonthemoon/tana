@@ -1,4 +1,4 @@
-rustyfiles (single_instance.rs, handover.rs, tray.rs)
+rustyfiles (single_instance.rs, handover.rs, tray.rs, read_folder.rs, open_file.rs)
 
 MIT License
 

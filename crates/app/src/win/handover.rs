@@ -39,7 +39,7 @@ impl Launch {
 }
 
 pub struct Request {
-    pub launch: Launch,
+    pub target: Result<tana_core::launch::LaunchTarget>,
     pub reply: Sender<bool>,
 }
 
@@ -159,9 +159,11 @@ fn serve_client(pipe: HANDLE, hwnd: HWND, requests: &Sender<Request>) {
         return;
     };
 
+    // ネットワーク上のパスを調べている間も窓の操作を止めない.
+    let target = super::forwarded_target(launch);
     let (reply, result) = mpsc::channel();
     // 処理の結果はUIスレッドから受け取る. 終了中は結果を返さずにパイプを閉じる.
-    if requests.send(Request { launch, reply }).is_err()
+    if requests.send(Request { target, reply }).is_err()
         || unsafe { PostMessageW(Some(hwnd), WM_HANDOVER, WPARAM(0), LPARAM(0)) }.is_err()
     {
         return;

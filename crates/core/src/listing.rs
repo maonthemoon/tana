@@ -1,16 +1,20 @@
 //! フォルダーの項目と, 一覧に出す順序や表記.
 
+mod reading;
 mod selection;
 mod watch;
 #[cfg(test)]
 mod tests;
 
-pub use selection::{Selection, SelectionAction, Viewport};
+pub use reading::{ReadGeneration, ReadTicket};
+pub use selection::{ScrollPosition, Selection, SelectionAction, Viewport};
 pub use watch::{AppliedChanges, Change, ChangeBatcher, PendingChanges, Update};
 
+use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use hikidashi_core::migemo;
@@ -196,13 +200,19 @@ pub struct ViewOptions {
 pub struct NameFilter {
     literal: String,
     expanded: Option<migemo::Expansion>,
+    revealed: Option<OsString>,
 }
 
 impl NameFilter {
     pub fn new(query: &str, dict: Option<&migemo::Dict>) -> Self {
         let literal = query.to_lowercase();
         let expanded = dict.map(|dict| migemo::expand(&literal, Some(dict)));
-        Self { literal, expanded }
+        Self { literal, expanded, revealed: None }
+    }
+
+    pub fn reveal(mut self, name: Option<&OsStr>) -> Self {
+        self.revealed = name.map(OsStr::to_os_string);
+        self
     }
 
     fn matches(&self, name: &str, folded: &str) -> bool {
@@ -214,16 +224,53 @@ impl NameFilter {
     }
 }
 
+/// 表示順を作るときに, 名前の小文字化を繰り返さない.
+#[derive(Clone)]
+pub struct Row(Arc<RowData>);
+
+struct RowData {
+    entry: Entry,
+    folded: String,
+}
+
+impl Row {
+    fn new(entry: Entry) -> Self {
+        let folded = entry.name.to_string_lossy().to_lowercase();
+        Self(Arc::new(RowData { entry, folded }))
+    }
+
+    pub fn entry(&self) -> &Entry {
+        &self.0.entry
+    }
+
+    fn compare(&self, other: &Self, sort: SortOrder) -> Ordering {
+        sort.compare(self.entry(), &self.0.folded, other.entry(), &other.0.folded)
+    }
+
+    fn visible(&self, options: ViewOptions, filter: &NameFilter) -> bool {
+        let entry = self.entry();
+        (options.show_hidden || !entry.dimmed() || filter.revealed.as_ref() == Some(&entry.name))
+            && filter.matches(&entry.name.to_string_lossy(), &self.0.folded)
+    }
+}
+
+impl Borrow<Entry> for Row {
+    fn borrow(&self) -> &Entry {
+        self.entry()
+    }
+}
+
 /// フォルダー1つ分の項目を, 表示から外れているものも含めて持つ.
 #[derive(Default)]
 pub struct Listing {
-    entries: HashMap<OsString, Entry>,
+    entries: HashMap<OsString, Row>,
 }
 
 impl Listing {
     pub fn extend(&mut self, entries: impl IntoIterator<Item = Entry>) {
-        self.entries
-            .extend(entries.into_iter().map(|entry| (entry.name.clone(), entry)));
+        self.entries.extend(entries.into_iter().map(|entry| {
+            (entry.name.clone(), Row::new(entry))
+        }));
     }
 
     pub fn len(&self) -> usize {
@@ -238,21 +285,69 @@ impl Listing {
         self.entries.contains_key(name)
     }
 
+    /// 引数の大文字小文字がディスク上の名前と違うときも, 実際の名前を返す.
+    pub fn find_name(&self, name: &OsStr) -> Option<&Entry> {
+        if let Some(row) = self.entries.get(name) {
+            return Some(row.entry());
+        }
+        let folded = name.to_str()?.to_lowercase();
+        self.entries.values().find(|row| row.0.folded == folded).map(Row::entry)
+    }
+
     /// 項目や表示条件が変わったときに, 見える順の一覧を作る.
     pub fn rows(&self, options: ViewOptions, filter: &NameFilter) -> Vec<&Entry> {
-        let mut rows: Vec<_> = self
-            .entries
-            .values()
-            .filter(|entry| options.show_hidden || !entry.dimmed())
-            .filter_map(|entry| {
-                let name = entry.name.to_string_lossy();
-                let folded = name.to_lowercase();
-                filter.matches(&name, &folded).then_some((entry, folded))
-            })
+        self.sorted(options, filter).into_iter().map(Row::entry).collect()
+    }
+
+    pub fn view(&self, options: ViewOptions, filter: &NameFilter) -> Vec<Row> {
+        self.sorted(options, filter).into_iter().cloned().collect()
+    }
+
+    fn sorted(&self, options: ViewOptions, filter: &NameFilter) -> Vec<&Row> {
+        let mut rows: Vec<_> = self.entries.values()
+            .filter(|row| row.visible(options, filter))
             .collect();
-        rows.sort_unstable_by(|(left, left_name), (right, right_name)| {
-            options.sort.compare(left, left_name, right, right_name)
-        });
-        rows.into_iter().map(|(entry, _)| entry).collect()
+        rows.sort_unstable_by(|left, right| left.compare(right, options.sort));
+        rows
+    }
+
+    /// 読み込み途中の一覧に次のまとまりを足す. 並べ直すのは新しい項目だけ.
+    pub fn extend_view(
+        &mut self,
+        rows: &mut Vec<Row>,
+        entries: Vec<Entry>,
+        options: ViewOptions,
+        filter: &NameFilter,
+    ) {
+        let mut added = Vec::new();
+        let mut replaced = false;
+        for entry in entries {
+            let name = entry.name.clone();
+            let row = Row::new(entry);
+            if row.visible(options, filter) {
+                added.push(row.clone());
+            }
+            replaced |= self.entries.insert(name, row).is_some();
+        }
+        if replaced {
+            *rows = self.view(options, filter);
+            return;
+        }
+        if added.is_empty() {
+            return;
+        }
+        added.sort_unstable_by(|left, right| left.compare(right, options.sort));
+        let start = rows.partition_point(|row| row.compare(&added[0], options.sort).is_lt());
+        let end = rows.partition_point(|row| row.compare(added.last().unwrap(), options.sort).is_lt());
+        let mut existing = rows[start..end].iter().cloned().peekable();
+        let mut merged = Vec::with_capacity(end - start + added.len());
+        for row in added {
+            while existing.peek().is_some_and(|old| old.compare(&row, options.sort).is_lt()) {
+                merged.extend(existing.next());
+            }
+            merged.push(row);
+        }
+        merged.extend(existing);
+        rows.splice(start..end, merged);
     }
 }
