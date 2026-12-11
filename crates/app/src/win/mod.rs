@@ -5,6 +5,9 @@ mod box_folder;
 mod dark;
 mod diag;
 mod dict;
+// ファイル操作の画面への接続は後続作業で行う.
+#[allow(dead_code, unused_imports)]
+mod fileops;
 mod folder_view;
 mod handover;
 mod icons;

@@ -30,7 +30,7 @@ pub struct PathPair {
     pub destination: OsString,
 }
 
-fn case_key(text: &OsStr) -> OsString {
+pub fn case_key(text: &OsStr) -> OsString {
     if let Some(text) = text.to_str() {
         let folded: String = text
             .chars()
