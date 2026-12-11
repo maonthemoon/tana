@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>棚(Tana)の右の窓, ポケット, Favorites, 設定, 簡易な中身の残り</title>
-<meta name="claude:search" content="A clickable mock of a file manager: the remaining open details of the right pane, the Pocket, Favorites, the settings window, the quick preview window and the notice shown when files arrive from another app.">
+<meta name="claude:search" content="A clickable mock of a file manager: a walkthrough of the decided details of the right pane, the Pocket, Favorites, the settings window, the quick preview window and the notice shown when files arrive from another app.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -154,19 +154,18 @@
 <body>
 <main class="mk-page">
   <header class="mk-head">
-    <h1>棚(Tana)の残りの細部: 右の窓, ポケット, Favorites, 設定, 簡易な中身</h1>
-    <p>3つ目の計画(実装)に入る前に, これまでのモックで描いていなかった所を決めます. 軸の欄でA/B/Cを押して比べ, 選んだら「回答をコピー」で貼ってください. 下の「案として置くこと」も, 直したい所があればひとことに書いてください. ファイル名と人は架空です.</p>
+    <h1>棚(Tana)の残りの細部(通し): 右の窓, ポケット, Favorites, 設定, 簡易な中身</h1>
+    <p>前回の回答(F100〜F105)を, 決めた案だけで1つの流れに通しました. 案の選択はありません. 場面を順に進め, 食い違いや抜けがないかを見てください. 直したい所があれば回答のひとことに書き, なければ「OK」とだけ書いてコピーしてください. ファイル名と人は架空です.</p>
   </header>
   <div id="mock"></div>
   <section class="mk-decided">
-    <h2>案として置くこと(直しがなければこのまま決めます)</h2>
+    <h2>この通しで見ていること</h2>
     <ul>
-      <li>右の窓の閉じるボタンは, タブの並びの右端の<kbd>×</kbd>(ポケットのときは<code>Clear</code>の右). 右の窓のパスの欄は左と同じ(打つ, 貼る, <kbd>Tab</kbd>で補完, <kbd>Ctrl</kbd>+<kbd>L</kbd>でFavorites).</li>
-      <li>ポケットにすでにあるものを<kbd>Ctrl</kbd>+<kbd>P</kbd>しても増やさず, 帯に <code>Already in Pocket</code>(一部だけなら <code>Added 2 items to Pocket · 1 already there</code>). <code>Clear</code>は確かめずに空にする(ファイルは消えない. F60).</li>
-      <li>Favoritesから外すときの確かめは, wakudoriの×と同じ小さな画面(題 <code>Remove 報告_12月 from Favorites?</code>, 本文 <code>The folder itself is not deleted.</code>, ボタン <code>Remove</code> / <code>Cancel</code>). 同じフォルダーをもう一度<kbd>Ctrl</kbd>+<kbd>D</kbd>したら <code>Already in Favorites</code>. Favoritesは設定ファイルに書き, 次に起動しても残る.</li>
-      <li>設定の画面: <code>General</code>は Theme, Language(<code>Same as Windows</code> / <code>English</code> / <code>日本語</code>), Start with Windows(初めはオフ). <code>Favorites</code>はFavoritesと同じ一覧(並べ替え, ×)と<code>Add…</code>(フォルダーを選ぶ). <code>Box</code>は Box folder と Box Drive data folder の2つの欄と<code>Browse…</code>(空なら自動. 自動で見つけた場所を薄く出す).</li>
-      <li>簡易な中身: <kbd>Enter</kbd>で既定のソフトで開き, 中身の窓は閉じる. 読んでいる間は <code>Loading…</code>. 対応していない種類は <code>No preview for this file type</code> と<kbd>Enter</kbd>で開けること. PowerPointは, ファイルの中にある1枚目の縮小画像だけ(2枚目からは中に画像がなく, Officeなしでは描けないため).</li>
-      <li>hikidashiからポケットへ入れるのは, hikidashiの「スクリプト」(PowerShell)に<code>Tana.exe --pocket</code>を呼ぶものを置く形(hikidashi v1の操作を足す仕組みはまだ<code>run</code>を持たないため). 棚の窓があるときは知らせを出さず, ポケットのタブの件数が増え, 最後に使った窓の帯に <code>Added 3 items to Pocket</code>.</li>
+      <li>右の窓は<kbd>Tab</kbd>で出すと, 右にFavoritesを出して行き先を選ぶ(F100). 閉じるのはタブの並びの右端の×か<kbd>Esc</kbd>. 右のパスの欄は左と同じ.</li>
+      <li>ポケットにすでにあるものは増やさない. <code>Clear</code>は確かめない. Favoritesから外すときはwakudoriと同じ形で確かめる. 同じフォルダーの<kbd>Ctrl</kbd>+<kbd>D</kbd>は <code>Already in Favorites</code>(F105).</li>
+      <li>設定: General(Theme, Language, Start with Windows. 初めオフ), Favorites(一覧と<code>Add…</code>), Right-click(<code>Add…</code>は見本のファイルの項目から選ぶ. F101), Box(2つの欄. 空なら自動).</li>
+      <li>簡易な中身は棚の窓の上に重ねる(F102). Excelはシート, PDFはページを<kbd>←</kbd><kbd>→</kbd>で送る. PowerPointは中にある1枚目の縮小画像だけ(F103). <kbd>Enter</kbd>で開いて閉じる. 読む間は <code>Loading…</code>, 対応しない種類は <code>No preview for this file type</code>.</li>
+      <li>hikidashiから入れたときの知らせは, 棚の窓がないときだけ右下に出し, 言葉は設定の言語(F104). 窓があれば最後に使った窓の帯に <code>Added 3 items to Pocket</code>.</li>
     </ul>
   </section>
 </main>
@@ -183,45 +182,24 @@
   const FAVS = ["Downloads", "定例", "報告_12月", "Box 共有"];
   const PLACE = { dl: ["Downloads"], teirei: ["Box", "共有", "定例"] };
 
-  const groups = [
-    { key: "right", title: "1. 右の窓をTabで出したとき, 右に開くフォルダー", scenes: [1], options: [
-      { value: "a", label: "A 左と同じフォルダー", note: "すぐ使える. 別の場所へは右のパスの欄かFavoritesで移る. 同じフォルダーどうしでは→←は使えない(灰色)" },
-      { value: "b", label: "B その窓で前に右で開いていた所", note: "同じ2か所を行き来する作業が速い. 初めて出すときは左と同じ" },
-      { value: "c", label: "C 右にFavoritesを出して選ぶ", note: "行き先を毎回選ぶ. 1手増えるが, 右は別の場所である方が多いなら合う" },
-    ] },
-    { key: "add", title: "2. 設定の Right-click の Add… で, Windowsの項目を選ぶ形", scenes: [6], options: [
-      { value: "a", label: "A 見本のファイルの項目から選ぶ", note: "見本にするファイルを選ぶと, その右クリックのWindowsの項目が並び, チェックで選ぶ. 名前を覚えていなくてよい. 種類によって出る項目が違うので, 見本を変えて足す" },
-      { value: "b", label: "B 名前を打つ", note: "右クリックに出ている名前の頭を打つ. 作りが小さいが, 名前を正しく知っている必要がある" },
-    ] },
-    { key: "pv", title: "3. 簡易な中身(Space)を出す場所", scenes: [8], options: [
-      { value: "a", label: "A 棚の窓の上に重ねる", note: "窓より一回り小さい. 一覧は隠れるが, ↑↓で次のファイルへ移れる" },
-      { value: "b", label: "B 棚の窓の右半分", note: "左の一覧が見えたまま, ↑↓で選びが動くのが見える. 窓が小さいと中身も小さい. 右の窓が出ていれば, その場所に出す" },
-      { value: "c", label: "C 別の大きな窓", note: "画面の中央に大きく出す(棚の窓より大きくてよい). PowerToysのプレビューに近い" },
-    ] },
-    { key: "range", title: "4. ExcelとPDFで見られる範囲", scenes: [8, 10], options: [
-      { value: "a", label: "A 1枚目だけ", note: "Excelは最初のシート, PDFは1ページ目. 速い. 先を見たければEnterで開く" },
-      { value: "b", label: "B ←→ で送る", note: "Excelはシート, PDFはページを ←→ で切り替える. 下にシート名, ページ番号を出す" },
-    ] },
-    { key: "lang", title: "5. hikidashiからポケットへ入れたときの右下の知らせ(棚の窓がないとき. F20)", scenes: [11], options: [
-      { value: "a", label: "A 英語", note: "棚の窓と同じ英語(F39)" },
-      { value: "b", label: "B 設定の言語", note: "設定の画面とトレイと同じ. 日本語にしていれば日本語(F20のモックの文言)" },
-    ] },
-  ];
+  const groups = [];
+  const CH = { right: "c", add: "a", pv: "a", range: "b", lang: "b" };
 
-  const initial = () => ({ right: null, tab: "folder", pocket: [], sel: ["見積_ALPHA社_v3.xlsx"], status: "", key: "", fav: false, favHot: "", dlg: "", set: "", addPress: false, pv: "", page: 1, hk: false, toast: false, nowin: false });
+  const initial = () => ({ right: null, picked: false, tab: "folder", pocket: [], sel: ["見積_ALPHA社_v3.xlsx"], status: "", key: "", fav: false, favHot: "", dlg: "", set: "", addPress: false, pv: "", page: 1, hk: false, toast: false, nowin: false });
   const steps = [
     { caption: "<strong>Downloadsを開いている.</strong> 右の窓はまだない.", apply(S) {} },
-    { caption: "<strong>Tabで右の窓を出す.</strong> 右に何が開くかが軸1.", apply(S) { Object.assign(S, { right: "open", key: "Tab" }); } },
+    { caption: "<strong>Tabで右の窓を出す.</strong> 右にはFavoritesが出て, 行き先を選ぶ(F100). パスを打ってもよい. まだ→←は使えない.", apply(S) { Object.assign(S, { right: "open", key: "Tab" }); } },
+    { caption: "<strong>定例を選んで Enter.</strong> 右に定例が開く. →で左の選んだファイルを右へコピーできる.", apply(S) { Object.assign(S, { picked: true, key: "Enter" }); } },
     { caption: "<strong>Ctrl+Tabでポケットのタブにし, 左で見積を選んで Ctrl+P.</strong> ポケットに入る.", apply(S) { Object.assign(S, { tab: "pocket", pocket: ["見積_ALPHA社_v3.xlsx"], key: "Ctrl+Tab  Ctrl+P", status: "Added 見積_ALPHA社_v3.xlsx to Pocket (1)" }); } },
-    { caption: "<strong>同じものをもう一度 Ctrl+P.</strong> 増やさずに帯で知らせる(案として置く).", apply(S) { Object.assign(S, { key: "Ctrl+P", status: "Already in Pocket" }); } },
-    { caption: "<strong>右の窓を閉じ, ☆でFavoritesを出して, 報告_12月の×を押す.</strong> 確かめの画面が出る(案として置く).", apply(S) { Object.assign(S, { right: null, key: "Esc  ☆", status: "", fav: true, favHot: "報告_12月", dlg: "favdel" }); } },
-    { caption: "<strong>トレイの右クリックで Settings を開く.</strong> General(案として置く).", apply(S) { Object.assign(S, { fav: false, favHot: "", dlg: "", key: "", set: "general" }); } },
-    { caption: "<strong>Right-clickで Add… を押す.</strong> Windowsの項目の選び方が軸2.", apply(S) { Object.assign(S, { set: "rclick", addPress: true }); } },
-    { caption: "<strong>Box の区分.</strong> 空なら自動で, 見つけた場所を薄く出す(案として置く).", apply(S) { Object.assign(S, { set: "box", addPress: false }); } },
-    { caption: "<strong>設定を閉じ, 見積_ALPHA社_v3.xlsx で Space.</strong> 出す場所が軸3, 見られる範囲が軸4.", apply(S) { Object.assign(S, { set: "", key: "Space", pv: "xl", sel: ["見積_ALPHA社_v3.xlsx"] }); } },
+    { caption: "<strong>同じものをもう一度 Ctrl+P.</strong> 増やさずに帯で知らせる(F105).", apply(S) { Object.assign(S, { key: "Ctrl+P", status: "Already in Pocket" }); } },
+    { caption: "<strong>右の窓を閉じ, ☆でFavoritesを出して, 報告_12月の×を押す.</strong> 確かめの画面が出る(wakudoriと同じ形. F105).", apply(S) { Object.assign(S, { right: null, picked: false, key: "Esc  ☆", status: "", fav: true, favHot: "報告_12月", dlg: "favdel" }); } },
+    { caption: "<strong>トレイの右クリックで Settings を開く.</strong> General(F105).", apply(S) { Object.assign(S, { fav: false, favHot: "", dlg: "", key: "", set: "general" }); } },
+    { caption: "<strong>Right-clickで Add… を押す.</strong> 見本のファイルを選ぶと, その右クリックのWindowsの項目が並び, チェックで選ぶ(F101).", apply(S) { Object.assign(S, { set: "rclick", addPress: true }); } },
+    { caption: "<strong>Box の区分.</strong> 空なら自動で, 見つけた場所を薄く出す(F105).", apply(S) { Object.assign(S, { set: "box", addPress: false }); } },
+    { caption: "<strong>設定を閉じ, 見積_ALPHA社_v3.xlsx で Space.</strong> 棚の窓の上に重ねて出す(F102). 下にシートの並び. ←→でシートを切り替える(F103).", apply(S) { Object.assign(S, { set: "", key: "Space", pv: "xl", sel: ["見積_ALPHA社_v3.xlsx"] }); } },
     { caption: "<strong>↓で次のファイル(PDF)へ.</strong> 中身の窓は開いたまま切り替わる.", apply(S) { Object.assign(S, { key: "↓", pv: "pdf", sel: ["測定結果_EVT_ch3.pdf"], page: 1 }); } },
-    { caption: "<strong>→ を押す.</strong> Aでは何も変わらず, Bでは2ページ目へ.", apply(S) { Object.assign(S, { key: "→", page: 2 }); } },
-    { caption: "<strong>棚の窓をすべて閉じたあと, hikidashiで探したファイル3つを「Add to Tana Pocket」で入れる.</strong> 窓は開かず, 右下に数秒の知らせ. 言葉が軸5.", apply(S) { Object.assign(S, { pv: "", key: "Enter", nowin: true, hk: true, toast: true }); } },
+    { caption: "<strong>→ を押す.</strong> 2ページ目へ(F103). ページ番号が変わる.", apply(S) { Object.assign(S, { key: "→", page: 2 }); } },
+    { caption: "<strong>棚の窓をすべて閉じたあと, hikidashiで探したファイル3つを「Add to Tana Pocket」で入れる.</strong> 窓は開かず, 右下に数秒の知らせ. 言葉は設定の言語(ここでは日本語. F104).", apply(S) { Object.assign(S, { pv: "", key: "Enter", nowin: true, hk: true, toast: true }); } },
   ];
 
   const crumbs = (a) => a.map(esc).join(` <span class="sep">›</span> `);
@@ -232,12 +210,13 @@
   function rightPane(S, c) {
     const pocketCnt = S.pocket.length ? `<span class="cnt">${S.pocket.length}</span>` : "";
     const name = S.tab === "pocket" ? "" : c.right === "b" ? "定例" : c.right === "c" ? "Favorites" : "Downloads";
-    const leftTab = c.right === "c" && S.tab !== "pocket" ? "Choose a folder" : (c.right === "b" ? "定例" : "Downloads");
+    const leftTab = S.picked ? "定例" : "Choose a folder";
     const head = `<div class="pane__head"><span class="tab${S.tab === "folder" ? " on" : ""}">${esc(leftTab)}</span><span class="tab${S.tab === "pocket" ? " on" : ""}">Pocket${pocketCnt}</span><span class="sp"></span>${S.tab === "pocket" ? `<span class="clear">Clear</span>` : ""}<span class="x">×</span></div>`;
     if (S.tab === "pocket") {
       const rows = S.pocket.map((n) => { const f = DL.find((x) => x.n === n); return `<div class="row"><span class="ic ${f.t}">${ICON[f.t]}</span><span class="n">${esc(f.n)}<small>from Downloads</small></span></div>`; }).join("");
       return `<div class="pane">${head}<div class="pathline"><div class="pane__path">Pocket</div></div><div class="cols"><span>Name</span></div><div class="rows pocketrows">${rows}</div></div>`;
     }
+    if (S.picked) return listPane("teirei", TEIREI, [], true, head.replace("Choose a folder", "定例"));
     if (c.right === "c") {
       const rows = FAVS.map((n, i) => `<div class="row${i === 1 ? " is-sel" : ""}" style="height:32px"><span class="ic fd"></span><span class="n">${esc(n)}</span></div>`).join("");
       return `<div class="pane is-active">${head}<div class="pathline"><div class="pane__path" style="color:var(--app-text3)">Type a path or pick a favorite</div></div><div class="cols"><span>Favorites</span></div><div class="rows">${rows}</div></div>`;
@@ -295,7 +274,8 @@
       `<div class="set__foot"><span class="btn">Open config file</span><span class="sp"></span><span class="btn">Close</span></div></div>`;
   }
 
-  function render(S, c, ctx) {
+  function render(S, c0, ctx) {
+    const c = CH;
     let html = "";
     if (!S.nowin) {
       const two = !!S.right;
@@ -304,7 +284,7 @@
       const pvB = S.pv && c.pv === "b";
       let body = favCol + left;
       if (two) {
-        const same = c.right === "a" && S.tab === "folder";
+        const same = !S.picked && S.tab === "folder";
         body += `<div class="lane"><span class="abtn${same ? " is-off" : ""}">→</span><span class="abtn${same || S.tab === "pocket" && !S.pocket.length ? " is-off" : ""}">←</span></div>` + rightPane(S, c);
       } else if (pvB) {
         body += `<div class="pv inpane" style="position:relative;flex:1;z-index:0">${previewHtml(S, c)}</div>`;
@@ -328,7 +308,7 @@
   }
 
   Mock.page({
-    id: "tana-rest", title: "棚(Tana)の残りの細部", root: document.getElementById("mock"), W: 1000, H: 600, groups, steps, initial, render,
+    id: "tana-rest-final", title: "棚(Tana)の残りの細部(通し)", root: document.getElementById("mock"), W: 1000, H: 600, groups, steps, initial, render,
     focus: (S, c, stage) => stage.querySelector(S.set ? ".set" : S.toast ? ".wins" : ".wins"),
   });
 })();
