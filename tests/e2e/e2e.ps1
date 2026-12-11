@@ -77,6 +77,21 @@ $reset = {
     }
 }
 
+# ログの今の長さと, そこから後のログ. ログは足すだけなので, 全体の長さで位置を覚える.
+# 読んだ瞬間に空や短く見えることがある(T3のe2eで Substring が範囲外になった)ので, そのときは空として扱い, Wait-Until に読み直させる.
+function Get-LogEnd {
+    for ($i = 0; $i -lt 20; $i++) {
+        $l = [string](Get-E2EFullLog)
+        if ($l.Length -gt 0) { return $l.Length }
+        Start-Sleep -Milliseconds 50
+    }
+    return 0
+}
+function Get-LogFrom([int]$Offset) {
+    $l = [string](Get-E2EFullLog)
+    if ($l.Length -ge $Offset) { $l.Substring($Offset) } else { "" }
+}
+
 function Start-Tana {
     New-Item -ItemType Directory -Force -Path $testHome -ErrorAction Stop | Out-Null
     $env:TANA_HOME_DIR = $testHome
@@ -691,16 +706,16 @@ Invoke-Case "16 同じ名前のファイル" {
     $dialogTitle = "2 files already exist"
     $conflictPattern = $timePattern + 'dialog: conflict (\d+) 2\r?$'
     foreach ($choice in @("keep", "replace", "skip", "cancel")) {
-        $offset = (Get-CaseLog).Length
+        $offset = Get-LogEnd
         $before = Get-TransferTree $fixture.Dst
         [E2E]::Press($VK.V, $VK.Ctrl)
         $dialog = Wait-Until {
-            (Get-CaseLog).Substring($offset) -cmatch $conflictPattern -and
+            (Get-LogFrom $offset) -cmatch $conflictPattern -and
             @(Get-AppWindows | Where-Object { $_.Title -ceq $dialogTitle -and $_.Foreground }).Count -eq 1
         } 10000
         Check "16 $choice の前に同名2件の画面が前面に出る" $dialog
         if (-not $dialog) { return }
-        $id = [regex]::Match((Get-CaseLog).Substring($offset), $conflictPattern).Groups[1].Value
+        $id = [regex]::Match((Get-LogFrom $offset), $conflictPattern).Groups[1].Value
 
         switch ($choice) {
             "keep" {
@@ -722,7 +737,7 @@ Invoke-Case "16 同じ名前のファイル" {
             }
         }
         $resolved = Wait-Until {
-            $caseLog = (Get-CaseLog).Substring($offset)
+            $caseLog = (Get-LogFrom $offset)
             $caseLog -cmatch ($timePattern + "op: resolve $id $choice\r?$") -and
             $caseLog -cmatch ($timePattern + "op: done $id copy ok=\d+ $result\r?$") -and
             [TanaE2E]::FocusedControl($window.Handle) -eq $window.Handle -and
@@ -825,16 +840,16 @@ Invoke-Case "17 進み具合の知らせと取り消し" {
     $opened = Open-TransferFolder $dst $window
     Check "17 small.txtを貼るdstを開く" $opened
     if (-not $opened) { return }
-    $offset = (Get-CaseLog).Length
+    $offset = Get-LogEnd
     [E2E]::Press($VK.V, $VK.Ctrl)
     $small = Join-Path $dst "small.txt"
     $finished = Wait-Until {
-        (Get-CaseLog).Substring($offset) -cmatch ($timePattern + 'op: done \d+ copy ok=1 replaced=0 skipped=0 failed=0 canceled=0\r?$') -and
+        (Get-LogFrom $offset) -cmatch ($timePattern + 'op: done \d+ copy ok=1 replaced=0 skipped=0 failed=0 canceled=0\r?$') -and
         (Test-Path -LiteralPath $small -PathType Leaf) -and [IO.File]::ReadAllText($small) -ceq "small"
     } 10000
     Check "17 小さいファイル1つのコピーが終わる" $finished
     if (-not $finished) { return }
-    $shown = Wait-Until { (Get-CaseLog).Substring($offset) -cmatch ($timePattern + 'toast: show ') } 600
+    $shown = Wait-Until { (Get-LogFrom $offset) -cmatch ($timePattern + 'toast: show ') } 600
     Check "17 小さいファイル1つのコピーでは知らせが出ない" (-not $shown)
 } {
     & $reset
