@@ -117,7 +117,7 @@ impl Navigation {
     }
 }
 
-fn normalize(folder: &OsStr) -> OsString {
+pub(crate) fn normalize(folder: &OsStr) -> OsString {
     let path: Vec<_> = folder.as_encoded_bytes()
         .iter().map(|&byte| if byte == b'/' { b'\\' } else { byte }).collect();
     let Some(root) = root_len(&path) else {
@@ -141,13 +141,13 @@ fn normalize(folder: &OsStr) -> OsString {
     folder
 }
 
-fn encoded(bytes: &[u8]) -> &OsStr {
+pub(crate) fn encoded(bytes: &[u8]) -> &OsStr {
     // OsStrのバイト列をASCIIの区切りで分けるか, ASCIIの区切りだけを置き換えている.
     unsafe { OsStr::from_encoded_bytes_unchecked(bytes) }
 }
 
 // ドライブの根は区切りも含む. UNCの根はサーバー名と共有名まで.
-fn root_len(path: &[u8]) -> Option<usize> {
+pub(crate) fn root_len(path: &[u8]) -> Option<usize> {
     let extended = path.strip_prefix(b"\\\\?\\");
     let unc = match extended {
         Some(rest) if rest.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"UNC\\")) => {

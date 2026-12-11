@@ -58,24 +58,28 @@ impl Entry {
         if self.attributes.directory {
             return String::new();
         }
-        const KIB: u128 = 1024;
-        let bytes = u128::from(self.size);
-        if bytes < KIB * KIB {
-            let kb = ((bytes + KIB / 2) / KIB).max(u128::from(bytes != 0));
-            return format!("{kb} KB");
-        }
-        let mut unit = KIB * KIB;
-        let mut label = "MB";
-        for next_label in ["GB", "TB", "PB", "EB"] {
-            if bytes < unit * KIB {
-                break;
-            }
-            unit *= KIB;
-            label = next_label;
-        }
-        let tenths = (bytes * 10 + unit / 2) / unit;
-        format!("{}.{} {label}", tenths / 10, tenths % 10)
+        size_text(self.size)
     }
+}
+
+pub(crate) fn size_text(size: u64) -> String {
+    const KIB: u128 = 1024;
+    let bytes = u128::from(size);
+    if bytes < KIB * KIB {
+        let kb = ((bytes + KIB / 2) / KIB).max(u128::from(bytes != 0));
+        return format!("{kb} KB");
+    }
+    let mut unit = KIB * KIB;
+    let mut label = "MB";
+    for next_label in ["GB", "TB", "PB", "EB"] {
+        if bytes < unit * KIB {
+            break;
+        }
+        unit *= KIB;
+        label = next_label;
+    }
+    let tenths = (bytes * 10 + unit / 2) / unit;
+    format!("{}.{} {label}", tenths / 10, tenths % 10)
 }
 
 /// 現地時刻への変換は呼び出し側で行う.

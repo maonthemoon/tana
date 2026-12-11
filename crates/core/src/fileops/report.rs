@@ -1,0 +1,238 @@
+use super::{path_label, Operation, PathPair};
+use crate::listing::size_text;
+use std::ffi::{OsStr, OsString};
+use std::time::Duration;
+
+impl Operation {
+    fn ongoing(self) -> &'static str {
+        match self {
+            Self::Copy => "Copying",
+            Self::Move => "Moving",
+        }
+    }
+
+    fn past(self) -> &'static str {
+        match self {
+            Self::Copy => "Copied",
+            Self::Move => "Moved",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TransferProgress {
+    pub files_done: usize,
+    pub files_total: usize,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub elapsed: Duration,
+}
+
+impl TransferProgress {
+    pub fn text(&self, operation: Operation, destination: &OsStr) -> (String, String) {
+        let title = format!(
+            "{} to {}",
+            operation.ongoing(),
+            path_label(destination).to_string_lossy(),
+        );
+        let current = self.files_done.saturating_add(1).min(self.files_total);
+        let mut line = format!(
+            "{current} of {} · {} of {}",
+            self.files_total, size_text(self.bytes_done), size_text(self.bytes_total),
+        );
+        if self.elapsed >= Duration::from_secs(1) && self.bytes_done > 0 {
+            let remaining_bytes = self.bytes_total.saturating_sub(self.bytes_done);
+            let seconds =
+                self.elapsed.as_secs_f64() * remaining_bytes as f64 / self.bytes_done as f64;
+            let remaining = if seconds < 60.0 {
+                format!("{:.0} s", seconds.ceil())
+            } else {
+                format!("{:.0} min", (seconds / 60.0).ceil())
+            };
+            line.push_str(&format!(" · about {remaining} left"));
+        }
+        (title, line)
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TransferResult {
+    pub done: usize,
+    pub total: usize,
+    pub replaced: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub first_failure: Option<String>,
+    pub canceled: bool,
+}
+
+impl TransferResult {
+    pub fn notification_text(&self, operation: Operation, destination: &OsStr) -> (String, String) {
+        let verb = operation.past();
+        if self.canceled {
+            return (
+                "Canceled".into(),
+                format!("{verb} {} of {} items", self.done, self.total),
+            );
+        }
+        let title = format!("{verb} to {}", path_label(destination).to_string_lossy());
+        let mut line = item_count(self.done);
+        self.append_counts(&mut line);
+        (title, line)
+    }
+
+    pub fn status_text(&self, operation: Operation, destination: &OsStr) -> String {
+        let verb = operation.past();
+        if self.canceled {
+            return format!(
+                "Canceled · {} {} of {} items",
+                verb.to_ascii_lowercase(),
+                self.done,
+                self.total,
+            );
+        }
+        let mut text = format!(
+            "{verb} {} to {}",
+            item_count(self.done),
+            path_label(destination).to_string_lossy(),
+        );
+        self.append_counts(&mut text);
+        if let Some(reason) = self.first_failure.as_deref().filter(|_| self.failed > 0) {
+            text.push_str(": ");
+            text.push_str(reason);
+        }
+        text
+    }
+
+    fn append_counts(&self, text: &mut String) {
+        if self.replaced > 0 {
+            text.push_str(&format!(" ({} replaced)", self.replaced));
+        }
+        append_skipped(text, self.skipped);
+        if self.failed > 0 {
+            text.push_str(&format!(" · {} failed", self.failed));
+        }
+    }
+}
+
+fn item_count(count: usize) -> String {
+    if count == 1 {
+        "1 item".into()
+    } else {
+        format!("{count} items")
+    }
+}
+
+fn append_skipped(text: &mut String, skipped: usize) {
+    if skipped > 0 {
+        text.push_str(&format!(" ({skipped} skipped)"));
+    }
+}
+
+/// 選択したフルパスを, 選択の順番のままクリップボード用の文字にする.
+pub fn copy_paths(paths: &[impl AsRef<OsStr>]) -> Option<(OsString, String)> {
+    let (first, rest) = paths.split_first()?;
+    let mut text = first.as_ref().to_os_string();
+    for path in rest {
+        text.push("\r\n");
+        text.push(path.as_ref());
+    }
+    let status = if rest.is_empty() {
+        "Copied path".into()
+    } else {
+        format!("Copied {} paths", paths.len())
+    };
+    Some((text, status))
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum UndoAction {
+    Copy {
+        destination: OsString,
+        created: Vec<OsString>,
+    },
+    Move(Vec<PathPair>),
+    Rename(PathPair),
+    Recycle(Vec<PathPair>),
+}
+
+impl UndoAction {
+    /// 失敗して飛ばした項目の数は, 戻す処理をした呼び出し側から受け取る.
+    pub fn completion_text(&self, skipped: usize) -> String {
+        let mut text = match self {
+            Self::Copy { destination, created } => format!(
+                "Undid: copy to {} ({} items to the Recycle Bin)",
+                path_label(destination).to_string_lossy(),
+                created.len().saturating_sub(skipped),
+            ),
+            Self::Move(entries) => {
+                let name = undo_items(entries, skipped);
+                let parent = entries
+                    .first()
+                    .map(|entry| super::split_path(&entry.source).0)
+                    .unwrap_or_default();
+                format!(
+                    "Undid: moved {name} back to {}",
+                    path_label(parent).to_string_lossy(),
+                )
+            }
+            Self::Rename(pair) => format!(
+                "Undid: renamed {} back to {}",
+                path_label(&pair.destination).to_string_lossy(),
+                path_label(&pair.source).to_string_lossy(),
+            ),
+            Self::Recycle(entries) => format!(
+                "Undid: restored {} from the Recycle Bin",
+                undo_items(entries, skipped),
+            ),
+        };
+        append_skipped(&mut text, skipped);
+        text
+    }
+}
+
+fn undo_items(entries: &[PathPair], skipped: usize) -> String {
+    if let [entry] = entries {
+        return path_label(&entry.source).to_string_lossy().into_owned();
+    }
+    item_count(entries.len().saturating_sub(skipped))
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UndoRecord {
+    pub operation_id: u64,
+    pub action: UndoAction,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UndoUnavailable {
+    Replaced,
+    Empty,
+}
+
+impl UndoUnavailable {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Replaced => "Undo is not available: files were replaced",
+            Self::Empty => "Nothing to undo",
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct UndoStack {
+    records: Vec<Option<UndoRecord>>,
+}
+
+impl UndoStack {
+    pub fn push(&mut self, record: UndoRecord, replaced: bool) {
+        self.records.push((!replaced).then_some(record));
+    }
+
+    pub fn pop(&mut self) -> Result<UndoRecord, UndoUnavailable> {
+        self.records
+            .pop()
+            .ok_or(UndoUnavailable::Empty)?
+            .ok_or(UndoUnavailable::Replaced)
+    }
+}

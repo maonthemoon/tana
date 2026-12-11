@@ -1,0 +1,338 @@
+use super::*;
+use std::ffi::{OsStr, OsString};
+use std::time::Duration;
+
+#[test]
+fn keep_both_inserts_the_first_free_number_before_the_last_extension() {
+    for (name, directory, occupied, expected) in [
+        ("報告.pptx", false, &["報告.pptx"][..], "報告 (2).pptx"),
+        ("report.txt", false, &["REPORT (2).TXT"][..], "report (3).txt"),
+        ("README", false, &[][..], "README (2)"),
+        (".gitignore", false, &[".GITIGNORE (2)"][..], ".gitignore (3)"),
+        ("a.tar.gz", false, &[][..], "a.tar (2).gz"),
+        ("v1.0", true, &["V1.0 (2)"][..], "v1.0 (3)"),
+    ] {
+        assert_eq!(keep_both_name(OsStr::new(name), directory, occupied), expected);
+    }
+}
+
+#[test]
+fn default_folder_names_are_numbered_only_when_occupied() {
+    assert_eq!(new_folder_name(["New folder (2)"]), "New folder");
+    assert_eq!(new_folder_name(["NEW FOLDER"]), "New folder (2)");
+    assert_eq!(new_folder_name(["NEW FOLDER", "new folder (2)"]), "New folder (3)");
+}
+
+#[test]
+fn name_validation_trims_input_and_reports_the_reason() {
+    assert_eq!(validate_name("  報告.pptx \t"), Ok("報告.pptx"));
+    assert_eq!(validate_name(".gitignore"), Ok(".gitignore"));
+    assert_eq!(validate_name("COM0"), Ok("COM0"));
+    assert_eq!(validate_name("LPT10.txt"), Ok("LPT10.txt"));
+    assert_eq!(validate_name(" \t "), Err("Type a name".into()));
+    assert_eq!(validate_name("memo. "), Err("A name can't end with a dot or a space".into()));
+    for character in ['\\', '/', ':', '*', '?', '"', '<', '>', '|', '\0'] {
+        assert_eq!(
+            validate_name(&format!("a{character}b")),
+            Err(r#"A name can't contain \ / : * ? " < > |"#.into()),
+        );
+    }
+    for name in ["CON", "PrN.txt", "aUX.tar.gz", "nul", "Com1.txt", "COM9", "lpt1", "LPT9.log"] {
+        assert_eq!(validate_name(name), Err(format!("{name} is reserved by Windows")));
+    }
+    for name in ["COM¹.txt", "LPT²"] {
+        assert_eq!(validate_name(name), Err(format!("{name} is reserved by Windows")));
+    }
+}
+
+#[test]
+fn case_comparison_keeps_names_distinct_when_uppercasing_expands_a_character() {
+    assert_ne!(case_key(OsStr::new("İ.txt")), case_key(OsStr::new("i\u{0307}.txt")));
+    assert_eq!(case_key(OsStr::new("Memo.TXT")), case_key(OsStr::new("memo.txt")));
+}
+
+#[test]
+fn rename_selects_the_stem_in_utf16_units_and_the_whole_folder_name() {
+    assert_eq!(rename_selection("報告.pptx", false), 0..2);
+    assert_eq!(rename_selection("📁a.tar.gz", false), 0..7);
+    assert_eq!(rename_selection("v1.0", true), 0..4);
+    assert_eq!(rename_selection("README", false), 0..6);
+    assert_eq!(rename_selection(".gitignore", false), 0..10);
+}
+
+fn pair(source: &str, destination: &str) -> PathPair {
+    PathPair { source: source.into(), destination: destination.into() }
+}
+
+fn file(name: &str) -> TreeEntry {
+    TreeEntry { name: name.into(), kind: TreeKind::File }
+}
+
+fn folder(name: &str, children: Vec<TreeEntry>) -> TreeEntry {
+    TreeEntry { name: name.into(), kind: TreeKind::Folder(children) }
+}
+
+fn source(path: &str, kind: TreeKind) -> Source {
+    Source { path: path.into(), kind }
+}
+
+fn prepare_conflicts() -> TransferPlan {
+    TransferPlan::prepare(
+        Operation::Copy,
+        vec![
+            source(r"C:\src\Report.txt", TreeKind::File),
+            source(r"C:\src\docs", TreeKind::Folder(vec![
+                folder("sub", vec![file("memo.txt"), file("new.txt")]),
+            ])),
+            source(r"C:\src\notes.txt", TreeKind::File),
+            source(r"C:\src\old.zip", TreeKind::Folder(vec![])),
+        ],
+        OsStr::new(r"D:\dst"),
+        vec![
+            file("REPORT.TXT"),
+            file("report (2).txt"),
+            folder("Docs", vec![folder("sub", vec![file("MEMO.TXT")])]),
+            folder("notes.txt", vec![]),
+            file("old.zip"),
+        ],
+    ).unwrap()
+}
+
+#[test]
+fn preflight_finds_file_conflicts_inside_merged_folders_and_resolves_them_together() {
+    let prepared = prepare_conflicts();
+    assert_eq!(prepared.conflicts(), [
+        Conflict {
+            paths: pair(r"C:\src\Report.txt", r"D:\dst\REPORT.TXT"),
+            keep_both_name: "Report (3).txt".into(),
+        },
+        Conflict {
+            paths: pair(r"C:\src\docs\sub\memo.txt", r"D:\dst\Docs\sub\MEMO.TXT"),
+            keep_both_name: "memo (2).txt".into(),
+        },
+    ]);
+    assert_eq!(prepared.resolve(ConflictAnswer::Cancel), None);
+
+    for (answer, report_path, memo_path, action) in [
+        (ConflictAnswer::ReplaceAll, r"D:\dst\REPORT.TXT", r"D:\dst\Docs\sub\MEMO.TXT", TransferAction::Replace),
+        (ConflictAnswer::KeepBoth, r"D:\dst\Report (3).txt", r"D:\dst\Docs\sub\memo (2).txt", TransferAction::Write),
+        (ConflictAnswer::SkipThese, r"D:\dst\REPORT.TXT", r"D:\dst\Docs\sub\MEMO.TXT", TransferAction::Skip),
+    ] {
+        let plan = prepare_conflicts().resolve(answer).unwrap();
+        assert_eq!(plan, [
+            PlannedItem { paths: pair(r"C:\src\Report.txt", report_path), action: action.clone() },
+            PlannedItem {
+                paths: pair(r"C:\src\docs", r"D:\dst\Docs"),
+                action: TransferAction::Merge(vec![PlannedItem {
+                    paths: pair(r"C:\src\docs\sub", r"D:\dst\Docs\sub"),
+                    action: TransferAction::Merge(vec![
+                        PlannedItem { paths: pair(r"C:\src\docs\sub\memo.txt", memo_path), action },
+                        PlannedItem { paths: pair(r"C:\src\docs\sub\new.txt", r"D:\dst\Docs\sub\new.txt"), action: TransferAction::Write },
+                    ]),
+                }]),
+            },
+            PlannedItem { paths: pair(r"C:\src\notes.txt", r"D:\dst\notes (2).txt"), action: TransferAction::Write },
+            PlannedItem { paths: pair(r"C:\src\old.zip", r"D:\dst\old.zip (2)"), action: TransferAction::Write },
+        ]);
+    }
+}
+
+#[test]
+fn planned_names_do_not_overwrite_another_incoming_item() {
+    let plan = TransferPlan::prepare(
+        Operation::Copy,
+        vec![
+            source(r"C:\src\a.txt", TreeKind::File),
+            source(r"C:\src\a (2).txt", TreeKind::File),
+            source(r"D:\src\A.txt", TreeKind::File),
+        ],
+        OsStr::new(r"E:\dst"),
+        vec![file("a.txt")],
+    ).unwrap().resolve(ConflictAnswer::KeepBoth).unwrap();
+    assert_eq!(
+        plan.iter().map(|item| item.paths.destination.to_str().unwrap()).collect::<Vec<_>>(),
+        [r"E:\dst\a (3).txt", r"E:\dst\a (2).txt", r"E:\dst\A (4).txt"],
+    );
+}
+
+#[test]
+fn copying_here_keeps_both_and_moving_here_changes_nothing() {
+    for (operation, target, action) in [
+        (Operation::Copy, r"C:\SRC\report (3).txt", TransferAction::Write),
+        (Operation::Move, r"C:\SRC\report.txt", TransferAction::Unchanged),
+    ] {
+        let plan = TransferPlan::prepare(
+            operation,
+            vec![source(r"\\?\c:\src\report.txt", TreeKind::File)],
+            OsStr::new(r"C:\SRC"),
+            vec![file("report.txt"), file("report (2).txt")],
+        ).unwrap();
+        assert!(plan.conflicts().is_empty());
+        assert_eq!(plan.resolve(ConflictAnswer::ReplaceAll).unwrap(), [
+            PlannedItem { paths: pair(r"\\?\c:\src\report.txt", target), action },
+        ]);
+    }
+
+    let plan = TransferPlan::prepare(
+        Operation::Copy,
+        vec![source(r"C:\src\a.b", TreeKind::Folder(vec![]))],
+        OsStr::new(r"C:\src"),
+        vec![folder("a.b", vec![])],
+    ).unwrap();
+    assert!(plan.conflicts().is_empty());
+    assert_eq!(
+        plan.resolve(ConflictAnswer::ReplaceAll).unwrap()[0].paths.destination,
+        r"C:\src\a.b (2)",
+    );
+}
+
+#[test]
+fn rejects_a_folder_as_its_own_destination_or_ancestor_of_the_destination() {
+    for (operation, message) in [
+        (Operation::Copy, "Can't copy a folder into itself"),
+        (Operation::Move, "Can't move a folder into itself"),
+    ] {
+        for destination in [r"c:\BOOK", r"C:\book\chapters", r"\\?\C:\book\spare\..\chapters"] {
+            let error = TransferPlan::prepare(
+                operation,
+                vec![source(r"C:\book", TreeKind::Folder(vec![]))],
+                OsStr::new(destination),
+                vec![],
+            ).unwrap_err();
+            assert_eq!(error.message(), message);
+        }
+    }
+    let plan = TransferPlan::prepare(
+        Operation::Move,
+        vec![source(r"C:\book", TreeKind::Folder(vec![]))],
+        OsStr::new(r"C:\books"),
+        vec![],
+    ).unwrap();
+    assert_eq!(
+        plan.resolve(ConflictAnswer::KeepBoth).unwrap()[0].paths.destination,
+        r"C:\books\book",
+    );
+}
+
+#[test]
+fn drop_compares_drive_letters_and_unc_shares_with_modifier_overrides() {
+    for (source, target, ctrl, shift, expected) in [
+        (r"C:\x.txt", r"c:\folder", false, false, Some(Operation::Move)),
+        (r"C:\x.txt", r"D:\folder", false, false, Some(Operation::Copy)),
+        (r"\\server\share\x.txt", r"\\SERVER\SHARE\folder", false, false, Some(Operation::Move)),
+        (r"\\server\share\x.txt", r"\\?\UNC\SERVER\SHARE\folder", false, false, Some(Operation::Move)),
+        (r"\\server\share\x.txt", r"\\server\other\folder", false, false, Some(Operation::Copy)),
+        (r"\\server\share\x.txt", r"\\elsewhere\share\folder", false, false, Some(Operation::Copy)),
+        (r"C:\x.txt", r"C:\folder", true, false, Some(Operation::Copy)),
+        (r"C:\x.txt", r"D:\folder", false, true, Some(Operation::Move)),
+        (r"C:\x.txt", r"C:\folder", true, true, None),
+    ] {
+        assert_eq!(drop_operation(&[source], OsStr::new(target), ctrl, shift), expected);
+    }
+    assert_eq!(
+        drop_operation(&[r"C:\a.txt", r"D:\b.txt"], OsStr::new(r"C:\folder"), false, false),
+        Some(Operation::Copy),
+    );
+}
+
+#[test]
+fn running_progress_formats_sizes_and_only_estimates_after_one_second() {
+    let mut progress = TransferProgress {
+        files_done: 2,
+        files_total: 5,
+        bytes_done: 48 * 1024 * 1024,
+        bytes_total: 126 * 1024 * 1024,
+        elapsed: Duration::from_millis(999),
+    };
+    let target = OsStr::new(r"C:\dst\報告_12月");
+    assert_eq!(
+        progress.text(Operation::Copy, target),
+        ("Copying to 報告_12月".into(), "3 of 5 · 48.0 MB of 126.0 MB".into()),
+    );
+    progress.elapsed = Duration::from_secs(12);
+    assert_eq!(
+        progress.text(Operation::Move, target),
+        ("Moving to 報告_12月".into(), "3 of 5 · 48.0 MB of 126.0 MB · about 20 s left".into()),
+    );
+    progress.elapsed = Duration::from_secs(80);
+    assert_eq!(
+        progress.text(Operation::Copy, target).1,
+        "3 of 5 · 48.0 MB of 126.0 MB · about 3 min left",
+    );
+    progress.bytes_done = 0;
+    assert_eq!(progress.text(Operation::Copy, target).1, "3 of 5 · 0 KB of 126.0 MB");
+}
+
+#[test]
+fn completed_and_canceled_transfers_format_the_notification_and_status() {
+    let target = OsStr::new(r"D:\dst");
+    let one = TransferResult { done: 1, total: 1, ..TransferResult::default() };
+    assert_eq!(one.notification_text(Operation::Copy, target), ("Copied to dst".into(), "1 item".into()));
+    assert_eq!(one.status_text(Operation::Move, target), "Moved 1 item to dst");
+
+    let batch = TransferResult {
+        done: 5, total: 8, replaced: 2, skipped: 1, failed: 2,
+        first_failure: Some("Access denied".into()), canceled: false,
+    };
+    assert_eq!(batch.notification_text(Operation::Move, target), (
+        "Moved to dst".into(), "5 items (2 replaced) (1 skipped) · 2 failed".into(),
+    ));
+    assert_eq!(batch.status_text(Operation::Copy, target), "Copied 5 items to dst (2 replaced) (1 skipped) · 2 failed: Access denied");
+
+    let canceled = TransferResult { canceled: true, ..batch };
+    assert_eq!(canceled.notification_text(Operation::Move, target), ("Canceled".into(), "Moved 5 of 8 items".into()));
+    assert_eq!(canceled.status_text(Operation::Copy, target), "Canceled · copied 5 of 8 items");
+    assert_eq!(canceled.status_text(Operation::Move, target), "Canceled · moved 5 of 8 items");
+}
+
+#[test]
+fn undo_pops_in_reverse_order_and_discards_replaced_operations() {
+    let mut stack = UndoStack::default();
+    let restore = UndoRecord {
+        operation_id: 1,
+        action: UndoAction::Recycle(vec![pair(r"C:\src\a.txt", r"C:\$Recycle.Bin\b")]),
+    };
+    let rename = UndoRecord {
+        operation_id: 3,
+        action: UndoAction::Rename(pair(r"C:\src\a.txt", r"C:\src\b.txt")),
+    };
+    stack.push(restore.clone(), false);
+    stack.push(UndoRecord {
+        operation_id: 2,
+        action: UndoAction::Copy { destination: r"D:\dst".into(), created: vec![r"D:\dst\a.txt".into()] },
+    }, true);
+    stack.push(rename.clone(), false);
+
+    assert_eq!(stack.pop(), Ok(rename));
+    assert_eq!(stack.pop().unwrap_err().message(), "Undo is not available: files were replaced");
+    assert_eq!(stack.pop(), Ok(restore));
+    assert_eq!(stack.pop().unwrap_err().message(), "Nothing to undo");
+}
+
+#[test]
+fn undo_completion_identifies_the_operation_and_reports_skipped_items() {
+    let copy = UndoAction::Copy {
+        destination: r"D:\dst".into(),
+        created: vec![r"D:\dst\a.txt".into(), r"D:\dst\b.txt".into(), r"D:\dst\c.txt".into()],
+    };
+    assert_eq!(copy.completion_text(1), "Undid: copy to dst (2 items to the Recycle Bin) (1 skipped)");
+    let move_one = UndoAction::Move(vec![pair(r"C:\src\a.txt", r"D:\dst\a.txt")]);
+    assert_eq!(move_one.completion_text(0), "Undid: moved a.txt back to src");
+    let move_many = UndoAction::Move(vec![pair(r"C:\src\a.txt", r"D:\dst\a.txt"), pair(r"C:\src\b.txt", r"D:\dst\b.txt")]);
+    assert_eq!(move_many.completion_text(0), "Undid: moved 2 items back to src");
+    let rename = UndoAction::Rename(pair(r"C:\src\a.txt", r"C:\src\b.txt"));
+    assert_eq!(rename.completion_text(0), "Undid: renamed b.txt back to a.txt");
+    let recycle = UndoAction::Recycle(vec![pair(r"C:\src\a.txt", r"C:\$Recycle.Bin\b")]);
+    assert_eq!(recycle.completion_text(0), "Undid: restored a.txt from the Recycle Bin");
+}
+
+#[test]
+fn clipboard_path_text_keeps_spaces_and_uses_crlf_without_quotes() {
+    let first = r"C:\My Files\a.txt";
+    let second = r"\\server\share\報告.pptx";
+    assert_eq!(copy_paths(&[first]), Some((first.into(), "Copied path".into())));
+    assert_eq!(copy_paths(&[first, second]), Some((
+        OsString::from(format!("{first}\r\n{second}")), "Copied 2 paths".into(),
+    )));
+    assert_eq!(copy_paths(&[] as &[&str]), None);
+}
