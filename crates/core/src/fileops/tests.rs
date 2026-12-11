@@ -60,6 +60,37 @@ fn rename_selects_the_stem_in_utf16_units_and_the_whole_folder_name() {
     assert_eq!(rename_selection(".gitignore", false), 0..10);
 }
 
+#[test]
+fn rename_commits_on_enter_or_click_and_escape_discards_the_input() {
+    let key = |key, modified, composing| RenameTrigger::Key { key, modified, composing };
+    let original = OsStr::new("memo.txt");
+    let typed = OsStr::new("notes.txt");
+    for trigger in [key(0x0D, false, false), RenameTrigger::OutsideClick] {
+        let commit = RenameInput::from_trigger(trigger).unwrap();
+        assert_eq!(commit.new_name(original, typed), Ok(Some(typed.to_owned())));
+        assert_eq!(commit.new_name(original, original), Ok(None));
+        assert!(commit.new_name(original, OsStr::new("a:b.txt")).is_err());
+    }
+    let escape = RenameInput::from_trigger(key(0x1B, false, false)).unwrap();
+    assert_eq!(escape.new_name(original, typed), Ok(None));
+    assert_eq!(escape.new_name(original, OsStr::new("a:b.txt")), Ok(None));
+    for trigger in [key(0x5A, true, false), key(0x0D, false, true), key(0x1B, false, true)] {
+        assert!(RenameInput::from_trigger(trigger).is_none());
+    }
+}
+
+#[test]
+fn recycle_selects_the_next_surviving_row_or_falls_back_to_the_previous_one() {
+    let rows = ["a.txt", "b.txt", "c.txt", "d.txt"].map(OsString::from);
+    let select = |removed: &[&str]| {
+        let removed = removed.iter().map(OsStr::new).collect();
+        recycle_selection(&rows, &removed)
+    };
+    assert_eq!(select(&["b.txt", "c.txt"]), Some(OsStr::new("d.txt")));
+    assert_eq!(select(&["c.txt", "d.txt"]), Some(OsStr::new("b.txt")));
+    assert_eq!(select(&["a.txt", "b.txt", "c.txt", "d.txt"]), None);
+}
+
 fn pair(source: &str, destination: &str) -> PathPair {
     PathPair { source: source.into(), destination: destination.into() }
 }

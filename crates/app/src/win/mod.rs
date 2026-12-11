@@ -7,8 +7,6 @@ mod dark;
 mod diag;
 mod dict;
 mod file_ui;
-// ファイル操作の画面への接続は後続作業で行う.
-#[allow(dead_code, unused_imports)]
 mod fileops;
 mod folder_view;
 mod handover;
@@ -19,6 +17,7 @@ mod open_file;
 mod operation_windows;
 mod paint;
 mod read_folder;
+mod rename_ui;
 mod single_instance;
 mod theme;
 mod tray;
@@ -78,6 +77,9 @@ struct Window {
     dpi: Cell<u32>,
     edit: Cell<HWND>,
     filter_edit: Cell<HWND>,
+    rename_edit: RefCell<Option<rename_ui::RenameEdit>>,
+    rename_composing: Cell<bool>,
+    pending_folder_edit: RefCell<Option<PathBuf>>,
     completions: Cell<HWND>,
     address: RefCell<address::Address>,
     writing_address: Cell<bool>,
@@ -244,6 +246,9 @@ unsafe fn create_window(target: LaunchTarget) -> Result<()> {
         dpi: Cell::new(dpi),
         edit: Cell::default(),
         filter_edit: Cell::default(),
+        rename_edit: RefCell::default(),
+        rename_composing: Cell::default(),
+        pending_folder_edit: RefCell::default(),
         completions: Cell::default(),
         address: RefCell::default(),
         writing_address: Cell::default(),
@@ -289,7 +294,9 @@ unsafe fn message_loop() -> Result<()> {
             0 => return Ok(()),
             _ => {}
         }
-        if operation_windows::handle_key(&msg) || handle_window_shortcut(&msg) {
+        if rename_ui::handle_outside_click(&msg)
+            || operation_windows::handle_key(&msg) || handle_window_shortcut(&msg)
+        {
             continue;
         }
         let _ = TranslateMessage(&msg);
@@ -311,6 +318,9 @@ unsafe fn handle_window_shortcut(msg: &MSG) -> bool {
     }
     Rc::increment_strong_count(state);
     let window = Rc::from_raw(state);
+    if window.rename_handle() == msg.hwnd {
+        return window.rename_key(hwnd, msg);
+    }
     // 編集欄にフォーカスがあっても窓のショートカットは使える.
     if msg.message == WM_KEYDOWN
         && GetKeyState(VK_CONTROL.0 as i32) < 0
@@ -530,7 +540,12 @@ unsafe fn window_proc_inner(
             });
             DefWindowProcW(hwnd, msg, wp, lp)
         }
-        WM_CTLCOLOREDIT if lp.0 == window.edit.get().0 as isize || lp.0 == window.filter_edit.get().0 as isize => {
+        WM_CTLCOLOREDIT if [window.edit.get(), window.filter_edit.get(), window.rename_handle()]
+            .iter().any(|edit| lp.0 == edit.0 as isize) => {
+            let brush = paint::edit_colors(HDC(wp.0 as *mut _), window.edit_brush.get());
+            LRESULT(brush.0 as isize)
+        }
+        WM_CTLCOLORSTATIC if lp.0 == window.rename_handle().0 as isize && lp.0 != 0 => {
             let brush = paint::edit_colors(HDC(wp.0 as *mut _), window.edit_brush.get());
             LRESULT(brush.0 as isize)
         }
@@ -582,6 +597,12 @@ unsafe fn window_proc_inner(
         }
         WM_FOLDER_READ => {
             window.view.borrow_mut().schedule_read(hwnd, wp.0);
+            LRESULT(0)
+        }
+        rename_ui::WM_RENAME_CLICK => {
+            if wp.0 == window.rename_handle().0 as usize {
+                window.commit_outside_rename(hwnd);
+            }
             LRESULT(0)
         }
         watch_folder::WM_FOLDER_WATCH => {
@@ -658,7 +679,11 @@ unsafe fn window_proc_inner(
 
 impl Window {
     unsafe fn show_file_status(&self, hwnd: HWND, text: String) {
-        self.view.borrow_mut().file_status = Some((text, Instant::now() + FILE_STATUS_TIME));
+        {
+            let mut view = self.view.borrow_mut();
+            view.address_error = None;
+            view.file_status = Some((text, Instant::now() + FILE_STATUS_TIME));
+        }
         SetTimer(Some(hwnd), FILE_STATUS_TIMER, FILE_STATUS_TIME.as_millis() as u32, None);
         self.refresh_list(hwnd);
     }
@@ -720,6 +745,10 @@ impl Window {
         let old = self.font.replace(new);
         SendMessageW(self.edit.get(), WM_SETFONT, Some(WPARAM(new.0 as usize)), None);
         SendMessageW(self.filter_edit.get(), WM_SETFONT, Some(WPARAM(new.0 as usize)), None);
+        let rename = self.rename_handle();
+        if !rename.is_invalid() {
+            SendMessageW(rename, WM_SETFONT, Some(WPARAM(new.0 as usize)), None);
+        }
         let _ = DeleteObject(old.into());
     }
 

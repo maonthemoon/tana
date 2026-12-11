@@ -35,6 +35,9 @@ impl Window {
             let count = view.rows.len();
             let pos = view.scroll.top();
             view.scroll.set(pos, count, layout.page);
+            if let Some(index) = self.rename_row(&view) {
+                view.scroll.reveal(index, count, layout.page);
+            }
             if self.e2e {
                 view.log_view(self.number);
                 view.log_filter(self.number, show_hidden());
@@ -61,6 +64,7 @@ impl Window {
                 let _ = ShowWindow(bar, SW_HIDE);
             }
         }
+        self.sync_rename(hwnd, &layout);
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
 
@@ -125,6 +129,8 @@ impl Window {
     }
 
     unsafe fn restart_view(&self, hwnd: HWND, select: Option<OsString>) {
+        self.close_rename(hwnd);
+        self.pending_folder_edit.borrow_mut().take();
         self.view.borrow_mut().restart(hwnd, select);
         self.update_path(hwnd);
         self.sync_filter_edit(hwnd);
@@ -282,6 +288,12 @@ impl Window {
             }
             return true;
         }
+        if key == VK_N && ctrl && shift {
+            if msg.lParam.0 & (1 << 30) == 0 {
+                self.create_folder(hwnd);
+            }
+            return true;
+        }
         if msg.hwnd == self.edit.get() {
             return match (key, ctrl, shift) {
                 (VK_RETURN, false, false) => {
@@ -324,6 +336,28 @@ impl Window {
             }
             return true;
         }
+        if key == VK_Z && ctrl && !shift {
+            if msg.lParam.0 & (1 << 30) == 0 {
+                self.undo_operation(hwnd);
+            }
+            return true;
+        }
+        if msg.hwnd == hwnd && GetFocus() == hwnd {
+            let action: unsafe fn(&Self, HWND) = match (key, ctrl, shift) {
+                (VK_F2, false, false) => Self::rename_selected,
+                (VK_DELETE, false, false) => Self::recycle_items,
+                (VK_DELETE, false, true) => return true,
+                _ => return self.on_navigation_key(hwnd, key, ctrl, shift),
+            };
+            if msg.lParam.0 & (1 << 30) == 0 {
+                action(self, hwnd);
+            }
+            return true;
+        }
+        self.on_navigation_key(hwnd, key, ctrl, shift)
+    }
+
+    unsafe fn on_navigation_key(&self, hwnd: HWND, key: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
         match (key, ctrl, shift) {
             (VK_BACK, false, false) => self.navigate(hwnd, Move::Backspace),
             (VK_ESCAPE, false, false) => self.set_filter(hwnd, String::new()),

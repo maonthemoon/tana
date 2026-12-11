@@ -3,7 +3,7 @@
 
 use crate::win::{read_folder, util::wide_os};
 use std::fs::{File, Metadata, OpenOptions};
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
@@ -128,13 +128,37 @@ pub fn move_path(source: &Path, target: &Path, replace: bool) -> Result<()> {
 }
 
 /// ファイル操作のワーカーから呼ぶ.
-pub fn rename(source: &Path, target: &Path) -> std::result::Result<(), String> {
-    move_path(source, target, false).map_err(|error| error_text(source, error.code()))
+pub fn rename(source: &Path, target: &Path) -> std::result::Result<(), NameError> {
+    move_path(source, target, false).map_err(|error| {
+        // フォルダーの同名衝突をアクセス拒否として返すドライバーもある.
+        if error.code() == ERROR_ACCESS_DENIED.to_hresult()
+            && target.symlink_metadata().is_ok()
+            && !same_file(source, target)
+        {
+            NameError::Exists
+        } else {
+            name_error(source, error)
+        }
+    })
 }
 
 /// ファイル操作のワーカーから呼ぶ.
-pub fn new_folder(path: &Path) -> std::result::Result<(), String> {
-    create_directory(path).map_err(|error| error_text(path, error.code()))
+pub fn new_folder(path: &Path) -> std::result::Result<(), NameError> {
+    create_directory(path).map_err(|error| name_error(path, error))
+}
+
+pub enum NameError {
+    Exists,
+    Failed(String),
+}
+
+fn name_error(path: &Path, error: windows::core::Error) -> NameError {
+    let code = error.code();
+    if [ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS].iter().any(|error| error.to_hresult() == code) {
+        NameError::Exists
+    } else {
+        NameError::Failed(error_text(path, code))
+    }
 }
 
 pub fn create_directory(path: &Path) -> Result<()> {

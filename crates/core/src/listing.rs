@@ -220,6 +220,11 @@ impl NameFilter {
         self
     }
 
+    pub fn matches_name(&self, name: &OsStr) -> bool {
+        let name = name.to_string_lossy();
+        self.matches(&name, &name.to_lowercase())
+    }
+
     fn matches(&self, name: &str, folded: &str) -> bool {
         folded.contains(&self.literal)
             || self

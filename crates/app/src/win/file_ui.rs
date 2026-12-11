@@ -1,5 +1,7 @@
 //! クリップボードの結果と転送を, 一覧の窓を閉じたあともトレイの窓で受け取る.
 
+mod actions;
+
 use super::clipboard::{self, Reply, Request};
 use super::fileops::{self, ConflictFile, Event, Job, JobId, Outcome, RunningJob};
 use super::operation_windows::{self, ConflictRow, TOAST_HEIGHT, TOAST_WIDTH};
@@ -40,6 +42,7 @@ pub fn initialize(sink: HWND) -> io::Result<()> {
         transfers: Vec::new(),
         toasts: Vec::new(),
         undo: UndoStack::default(),
+        actions: actions::Actions::default(),
     }));
     Ok(())
 }
@@ -53,6 +56,15 @@ struct Origin {
 }
 
 impl Origin {
+    unsafe fn new(window: &Window, hwnd: HWND) -> Self {
+        Self {
+            hwnd,
+            number: window.number,
+            monitor: MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+            dpi: window.dpi.get(),
+        }
+    }
+
     unsafe fn window(self) -> Option<Rc<Window>> {
         if !WINDOWS.with_borrow(|windows| windows.contains(&self.hwnd)) {
             return None;
@@ -94,12 +106,7 @@ impl Window {
                 }
             }
         };
-        let origin = Origin {
-            hwnd,
-            number: self.number,
-            monitor: MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
-            dpi: self.dpi.get(),
-        };
+        let origin = Origin::new(self, hwnd);
         OPERATIONS.with_borrow_mut(|operations| {
             if let Some(operations) = operations {
                 operations.request(origin, request);
@@ -115,7 +122,7 @@ pub unsafe fn clipboard_ready() {
                 let Some(origin) = operations.origins.remove(&id) else { continue };
                 match reply {
                     Reply::Status(text) => origin.status(text),
-                    Reply::Paste(files, destination) => operations.paste(origin, files, destination),
+                    Reply::Paste(files, destination) => operations.queue_paste(origin, files, destination),
                 }
             }
         }
@@ -163,6 +170,7 @@ struct Operations {
     transfers: Vec<Transfer>,
     toasts: Vec<Toast>,
     undo: UndoStack,
+    actions: actions::Actions,
 }
 
 impl Operations {
@@ -214,6 +222,8 @@ impl Operations {
                 index += 1;
             }
         }
+        self.receive_action();
+        self.advance_actions();
         self.update_dialogs();
 
         let now = Instant::now();

@@ -6,10 +6,12 @@ mod transfer;
 #[cfg(test)]
 mod tests;
 
-pub use names::{keep_both_name, new_folder_name, rename_selection, validate_name};
+pub use names::{
+    keep_both_name, new_folder_name, rename_selection, validate_name, RenameInput, RenameTrigger,
+};
 pub use report::{
-    conflict_date, conflict_text, copy_paths, TransferChanges, TransferProgress, TransferResult,
-    UndoAction, UndoRecord, UndoStack, UndoUnavailable,
+    conflict_date, conflict_text, copy_paths, recycle_selection, recycle_status, TransferChanges,
+    TransferProgress, TransferResult, UndoAction, UndoRecord, UndoStack, UndoUnavailable,
 };
 pub use transfer::{
     drop_operation, Conflict, ConflictAnswer, PlannedItem, Source, TransferAction, TransferError,

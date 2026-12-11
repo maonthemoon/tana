@@ -65,6 +65,16 @@ public static class TanaE2E
             && SendMessageTimeout(edit, getSelection, IntPtr.Zero, IntPtr.Zero, abortIfHung, 50, out selection) != IntPtr.Zero
             && selection.ToUInt64() == (length.ToUInt64() << 16);
     }
+
+    public static bool PrefixSelected(IntPtr edit, uint textLength, uint prefixLength)
+    {
+        const uint getTextLength = 0x000E, getSelection = 0x00B0, abortIfHung = 0x0002;
+        UIntPtr length, selection;
+        return SendMessageTimeout(edit, getTextLength, IntPtr.Zero, IntPtr.Zero, abortIfHung, 50, out length) != IntPtr.Zero
+            && length.ToUInt64() == textLength
+            && SendMessageTimeout(edit, getSelection, IntPtr.Zero, IntPtr.Zero, abortIfHung, 50, out selection) != IntPtr.Zero
+            && selection.ToUInt64() == ((ulong)prefixLength << 16);
+    }
 }
 "@
 
@@ -857,5 +867,293 @@ Invoke-Case "17 進み具合の知らせと取り消し" {
         Remove-Item -LiteralPath $progressFixture -Force -Recurse -ErrorAction Stop
     }
 }
+
+function New-NameFixture([string]$Case) {
+    $folder = Join-Path $env:TEMP "tana-e2e\fileops-$Case-$PID"
+    New-Item -ItemType Directory -Force -Path $folder -ErrorAction Stop | Out-Null
+    return $folder
+}
+
+function Wait-NameEdit($Window, [uint32]$Length, [uint32]$Prefix) {
+    Wait-Until {
+        $edit = [TanaE2E]::FocusedControl($Window.Handle)
+        $edit -ne [IntPtr]::Zero -and $edit -ne $Window.Handle -and
+        [TanaE2E]::PrefixSelected($edit, $Length, $Prefix)
+    } 10000
+}
+
+Invoke-Case "18 名前の変更" {
+    $folder = New-NameFixture "18"
+    $memo = Join-Path $folder "memo.txt"
+    $notes = Join-Path $folder "notes.txt"
+    [IO.File]::WriteAllText($memo, "memo")
+    $selected = (Start-ListingTana $folder "memo.txt") -and
+        (Wait-Until { (Get-ListingView) -cmatch ' sel=memo\.txt rows=' })
+    Check "18 memo.txtを選んだ状態で一覧が出る" $selected
+    if (-not $selected) { return }
+    $window = @(Get-AppWindows)[0]
+
+    [E2E]::Press($VK.F2)
+    $editing = Wait-NameEdit $window 8 4
+    Check "18 F2で名前欄が開き拡張子の手前まで選ばれる" $editing
+    if (-not $editing) { return }
+    Save-Screen "18_rename_memo" | Out-Null
+    [E2E]::Type("notes")
+    [E2E]::Press($VK.Enter)
+    $renameLine = $timePattern + 'rename: ' + [regex]::Escape($memo) + ' -> notes\.txt\r?$'
+    $renamed = Wait-Until {
+        (Get-CaseLog) -cmatch $renameLine -and (Get-ListingView) -cmatch ' sel=notes\.txt rows=notes\.txt$' -and
+        (Test-Path -LiteralPath $notes -PathType Leaf) -and -not (Test-Path -LiteralPath $memo)
+    }
+    Check "18 Enterでnotes.txtになり一覧で選ばれる" $renamed
+    if (-not $renamed) { return }
+
+    [E2E]::Press($VK.F2)
+    $editing = Wait-NameEdit $window 9 5
+    Check "18 notes.txtの名前欄が開く" $editing
+    if (-not $editing) { return }
+    $edit = [TanaE2E]::FocusedControl($window.Handle)
+    [E2E]::Type("a:b")
+    [E2E]::Press($VK.Enter)
+    $reason = [regex]::Escape('A name can''t contain \ / : * ? " < > |')
+    $rejected = Wait-Until {
+        $lines = Get-CaseLog
+        $lines -cmatch ($timePattern + "rename: fail $reason\r?$") -and
+        $lines -cmatch ($timePattern + "status: 1 $reason\r?$") -and
+        [TanaE2E]::FocusedControl($window.Handle) -eq $edit
+    }
+    Check "18 a:bは帯に理由が出て名前と入力欄が残る" (
+        $rejected -and (Get-ListingView) -cmatch ' sel=notes\.txt rows=notes\.txt$' -and
+        (Test-Path -LiteralPath $notes -PathType Leaf)
+    )
+    if (-not $rejected) { return }
+    [E2E]::Press($VK.Esc)
+    Check "18 Escで名前を変えずに編集を閉じる" (Wait-Until {
+        [TanaE2E]::FocusedControl($window.Handle) -eq $window.Handle -and
+        (Get-ListingView) -cmatch ' sel=notes\.txt rows=notes\.txt$'
+    })
+} $reset
+
+Invoke-Case "19 新しいフォルダー" {
+    $folder = New-NameFixture "19"
+    [IO.File]::WriteAllText((Join-Path $folder "memo.txt"), "memo")
+    $focused = Start-ListingTana $folder
+    Check "19 一覧の窓が前面にある" $focused
+    if (-not $focused) { return }
+    $window = @(Get-AppWindows)[0]
+    $newFolder = Join-Path $folder "New folder"
+    $proj = Join-Path $folder "proj"
+
+    [E2E]::Press($VK.N, $VK.Ctrl, $VK.Shift)
+    $created = (Wait-NameEdit $window 10 10) -and
+        (Test-Path -LiteralPath $newFolder -PathType Container) -and
+        (Get-ListingView) -cmatch ' sel=New folder rows=' -and
+        (Get-CaseLog) -cmatch ($timePattern + 'newfolder: ' + [regex]::Escape($newFolder) + '\r?$')
+    Check "19 New folderができて名前全体を編集できる" $created
+    if (-not $created) { return }
+    [E2E]::Type("proj")
+    [E2E]::Press($VK.Enter)
+    $renamed = Wait-Until {
+        (Get-ListingView) -cmatch ' sel=proj rows=' -and (Test-Path -LiteralPath $proj -PathType Container) -and
+        -not (Test-Path -LiteralPath $newFolder)
+    }
+    Check "19 Enterでprojに変わる" $renamed
+    if (-not $renamed) { return }
+
+    foreach ($name in @("New folder", "New folder (2)")) {
+        [E2E]::Press($VK.N, $VK.Ctrl, $VK.Shift)
+        $made = (Wait-NameEdit $window $name.Length $name.Length) -and
+            (Test-Path -LiteralPath (Join-Path $folder $name) -PathType Container)
+        Check "19 $name ができて名前全体を編集できる" $made
+        if (-not $made) { return }
+        [E2E]::Press($VK.Enter)
+        $closed = Wait-Until { [TanaE2E]::FocusedControl($window.Handle) -eq $window.Handle }
+        Check "19 Enterで元の名前のまま編集が閉じる" $closed
+        if (-not $closed) { return }
+    }
+    Check "19 New folderとNew folder (2)が両方残る" (
+        (Test-Path -LiteralPath $newFolder -PathType Container) -and
+        (Test-Path -LiteralPath (Join-Path $folder "New folder (2)") -PathType Container)
+    )
+} $reset
+
+Invoke-Case "20 ごみ箱へ" {
+    $folder = New-NameFixture "20"
+    $notes = Join-Path $folder "notes.txt"
+    foreach ($name in @("a.txt", "notes.txt", "tail.txt")) {
+        [IO.File]::WriteAllText((Join-Path $folder $name), $name)
+    }
+    $selected = (Start-ListingTana $folder "notes.txt") -and
+        (Wait-Until { (Get-ListingView) -cmatch ' sel=notes\.txt rows=a\.txt\|notes\.txt\|tail\.txt$' })
+    Check "20 notes.txtを選んだ状態で一覧が出る" $selected
+    if (-not $selected) { return }
+    $recycleLine = $timePattern + 'recycle: 1 items ok=1 failed=0\r?$'
+    [E2E]::Press($VK.Delete)
+    $recycled = Wait-Until {
+        -not (Test-Path -LiteralPath $notes) -and
+        (Get-CaseLog) -cmatch $recycleLine -and
+        (Get-CaseLog) -cmatch ($timePattern + 'status: 1 Moved 1 item to the Recycle Bin\r?$') -and
+        (Get-ListingView) -cmatch ' sel=tail\.txt rows=a\.txt\|tail\.txt$'
+    }
+    Check "20 Delでnotes.txtがごみ箱へ移り次の行を選ぶ" $recycled
+    if (-not $recycled) { return }
+    $before = (Get-CaseLog).Length
+    $a = Join-Path $folder "a.txt"
+    $tail = Join-Path $folder "tail.txt"
+    $bothPresentBeforeShiftDelete = (Test-Path -LiteralPath $a -PathType Leaf) -and
+        (Test-Path -LiteralPath $tail -PathType Leaf)
+    [E2E]::Press($VK.Delete, $VK.Shift)
+    [E2E]::Press(0x24) # Homeで次の入力まで処理されたことを確かめる.
+    $handled = Wait-Until { (Get-ListingView) -cmatch ' sel=a\.txt rows=a\.txt\|tail\.txt$' }
+    $unexpected = Wait-Until {
+        -not (Test-Path -LiteralPath $a -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $tail -PathType Leaf) -or
+        ((Get-CaseLog).Substring($before) -cmatch ($timePattern + 'recycle: '))
+    } 1500
+    Check "20 Shift+Delではファイルが残りごみ箱のログも増えない" (
+        $bothPresentBeforeShiftDelete -and $handled -and -not $unexpected -and
+        (Test-Path -LiteralPath $a -PathType Leaf) -and
+        (Test-Path -LiteralPath $tail -PathType Leaf) -and
+        -not ((Get-CaseLog).Substring($before) -cmatch ($timePattern + 'recycle: '))
+    )
+} $reset
+
+Invoke-Case "21 元に戻す" {
+    # ケース20と同じ操作をここでも行い, 21だけでも実行できるようにする.
+    $fixture = New-TransferFixture "21"
+    $memo = Join-Path $fixture.Src "memo.txt"
+    $notes = Join-Path $fixture.Src "notes.txt"
+    $target = Join-Path $fixture.Dst "memo.txt"
+    [IO.File]::WriteAllText($memo, "memo")
+    $selected = (Start-ListingTana $fixture.Src "memo.txt") -and
+        (Wait-Until { (Get-ListingView) -cmatch ' sel=memo\.txt rows=' })
+    Check "21 一覧でmemo.txtが選ばれる" $selected
+    if (-not $selected) { return }
+    $window = @(Get-AppWindows)[0]
+    [E2E]::Press($VK.F2)
+    $editing = Wait-NameEdit $window 8 4
+    Check "21 memo.txtを編集できる" $editing
+    if (-not $editing) { return }
+    [E2E]::Type("notes")
+    [E2E]::Press($VK.Enter)
+    $renamed = Wait-Until {
+        (Get-ListingView) -cmatch ' sel=notes\.txt rows=' -and (Test-Path -LiteralPath $notes -PathType Leaf)
+    }
+    Check "21 notes.txtに名前を変える" $renamed
+    if (-not $renamed) { return }
+    [E2E]::Press($VK.Delete)
+    $recycled = Wait-Until {
+        -not (Test-Path -LiteralPath $notes) -and
+        (Get-CaseLog) -cmatch ($timePattern + 'status: 1 Moved 1 item to the Recycle Bin\r?$')
+    }
+    Check "21 notes.txtをごみ箱へ移す" $recycled
+    if (-not $recycled) { return }
+
+    [E2E]::Press($VK.Z, $VK.Ctrl)
+    $restored = Wait-Until {
+        (Get-CaseLog) -cmatch ($timePattern + 'undo: recycle \d+\r?$') -and
+        (Get-CaseLog) -cmatch ($timePattern + 'status: 1 Undid: restored notes\.txt from the Recycle Bin\r?$') -and
+        (Test-Path -LiteralPath $notes -PathType Leaf)
+    }
+    Check "21 Ctrl+Zでごみ箱からnotes.txtが戻る" $restored
+    if (-not $restored) { return }
+    [E2E]::Press($VK.Z, $VK.Ctrl)
+    $restored = Wait-Until {
+        (Get-CaseLog) -cmatch ($timePattern + 'undo: rename \d+\r?$') -and
+        (Get-CaseLog) -cmatch ($timePattern + 'status: 1 Undid: renamed notes\.txt back to memo\.txt\r?$') -and
+        (Get-ListingView) -cmatch ' rows=sub\|a\.txt\|b\.txt\|memo\.txt$' -and
+        (Test-Path -LiteralPath $memo -PathType Leaf) -and -not (Test-Path -LiteralPath $notes)
+    }
+    Check "21 次のCtrl+Zでmemo.txtに戻る" $restored
+    if (-not $restored) { return }
+
+    [E2E]::Press(0x23) # End
+    $selected = Wait-Until { (Get-ListingView) -cmatch ' sel=memo\.txt rows=' }
+    Check "21 srcのmemo.txtを選ぶ" $selected
+    if (-not $selected) { return }
+    [E2E]::Press($VK.X, $VK.Ctrl)
+    $cut = Wait-Until { (Get-CaseLog) -cmatch ($timePattern + 'clip: set cut 1\r?$') }
+    Check "21 memo.txtを切り取る" $cut
+    if (-not $cut) { return }
+    $opened = Open-TransferFolder $fixture.Dst $window
+    Check "21 dstを開く" $opened
+    if (-not $opened) { return }
+    [E2E]::Press($VK.V, $VK.Ctrl)
+    $moved = Wait-Until {
+        (Get-CaseLog) -cmatch ($timePattern + 'status: 1 Moved 1 item to dst\r?$') -and
+        (Test-Path -LiteralPath $target -PathType Leaf) -and -not (Test-Path -LiteralPath $memo)
+    }
+    Check "21 貼り付けでmemo.txtがdstに移る" $moved
+    if (-not $moved) { return }
+    $moveId = [regex]::Match((Get-CaseLog), ($timePattern + 'op: done (\d+) move ok=1 ')).Groups[1].Value
+    [E2E]::Press($VK.Z, $VK.Ctrl)
+    $restored = Wait-Until {
+        (Get-CaseLog) -cmatch ($timePattern + "undo: move $moveId\r?$") -and
+        (Get-CaseLog) -cmatch ($timePattern + 'status: 1 Undid: moved memo\.txt back to src\r?$') -and
+        (Test-Path -LiteralPath $memo -PathType Leaf) -and -not (Test-Path -LiteralPath $target)
+    }
+    Check "21 Ctrl+Zで移動元のsrcに戻る" $restored
+    if (-not $restored) { return }
+
+    $opened = Open-TransferFolder $fixture.Src $window
+    $ready = $opened -and (Wait-Until { (Get-ListingView) -cmatch ' rows=sub\|a\.txt\|b\.txt\|memo\.txt$' })
+    Check "21 srcを開き直すとmemo.txtが出る" $ready
+    if (-not $ready) { return }
+    [E2E]::Press(0x23)
+    $selected = Wait-Until { (Get-ListingView) -cmatch ' sel=memo\.txt rows=' }
+    Check "21 コピーするmemo.txtを選ぶ" $selected
+    if (-not $selected) { return }
+    [E2E]::Press($VK.C, $VK.Ctrl)
+    $copied = Wait-Until { (Get-CaseLog) -cmatch ($timePattern + 'clip: set copy 1\r?$') }
+    Check "21 memo.txtをコピーする" $copied
+    if (-not $copied) { return }
+    $opened = Open-TransferFolder $fixture.Dst $window
+    Check "21 コピー先のdstを開く" $opened
+    if (-not $opened) { return }
+    [E2E]::Press($VK.V, $VK.Ctrl)
+    $pasted = Wait-Until {
+        (Get-CaseLog) -cmatch ($timePattern + 'status: 1 Copied 1 item to dst\r?$') -and
+        (Test-Path -LiteralPath $target -PathType Leaf) -and (Test-Path -LiteralPath $memo -PathType Leaf)
+    }
+    Check "21 貼り付けでsrcとdstにmemo.txtがある" $pasted
+    if (-not $pasted) { return }
+    $copyId = [regex]::Match((Get-CaseLog), ($timePattern + 'op: done (\d+) copy ok=1 ')).Groups[1].Value
+    [E2E]::Press($VK.Z, $VK.Ctrl)
+    $restored = Wait-Until {
+        (Get-CaseLog) -cmatch ($timePattern + "undo: copy $copyId\r?$") -and
+        (Get-CaseLog) -cmatch ($timePattern + 'status: 1 Undid: copy to dst \(1 items to the Recycle Bin\)\r?$') -and
+        -not (Test-Path -LiteralPath $target) -and (Test-Path -LiteralPath $memo -PathType Leaf)
+    }
+    Check "21 Ctrl+Zでコピーした方だけが消える" $restored
+    if (-not $restored) { return }
+
+    [IO.File]::WriteAllText($target, "old memo")
+    [E2E]::Press($VK.V, $VK.Ctrl)
+    $conflict = Wait-Until {
+        @(Get-AppWindows | Where-Object { $_.Title -ceq "1 file already exists" -and $_.Foreground }).Count -eq 1
+    }
+    Check "21 同じ名前のファイルを貼ると確認画面が出る" $conflict
+    if (-not $conflict) { return }
+    [E2E]::Press($VK.R, $VK.Alt)
+    $replaced = Wait-Until {
+        (Get-CaseLog) -cmatch ($timePattern + 'op: done \d+ copy ok=1 replaced=1 skipped=0 failed=0 canceled=0\r?$') -and
+        [TanaE2E]::FocusedControl($window.Handle) -eq $window.Handle -and
+        [IO.File]::ReadAllText($target) -ceq "memo"
+    }
+    Check "21 Alt+Rでdstのmemo.txtを置き換える" $replaced
+    if (-not $replaced) { return }
+    [E2E]::Press($VK.Z, $VK.Ctrl)
+    $unavailable = Wait-Until {
+        (Get-CaseLog) -cmatch ($timePattern + 'undo: unavailable replaced\r?$') -and
+        (Get-CaseLog) -cmatch ($timePattern + 'status: 1 Undo is not available: files were replaced\r?$')
+    }
+    Check "21 Ctrl+Zで置き換えを戻せないと帯に出る" $unavailable
+    if (-not $unavailable) { return }
+    [E2E]::Press($VK.Z, $VK.Ctrl)
+    Check "21 記録を使い切るとundo: emptyになる" (Wait-Until {
+        (Get-CaseLog) -cmatch ($timePattern + 'undo: empty\r?$') -and
+        (Get-CaseLog) -cmatch ($timePattern + 'status: 1 Nothing to undo\r?$')
+    })
+} $reset
 
 Complete-E2E -Logs @($log)

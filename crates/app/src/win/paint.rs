@@ -154,6 +154,17 @@ impl Layout {
         (x >= 0 && x < self.list_right && y >= self.rows_top && y < self.status_top)
             .then(|| top + ((y - self.rows_top) / self.row_height) as usize)
     }
+
+    pub fn rename_rect(&self, offset: usize, dpi: u32) -> RECT {
+        let s = |px| scale(px, dpi);
+        let top = self.rows_top + offset as i32 * self.row_height;
+        RECT {
+            left: s(42),
+            right: (self.name_right - s(6)).max(s(43)),
+            top: top + s(2),
+            bottom: (top + self.row_height - s(2)).min(self.status_top),
+        }
+    }
 }
 
 pub fn paint(hwnd: HWND, font: HFONT, dpi: u32, view: &FolderView) {

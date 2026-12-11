@@ -1,5 +1,6 @@
 //! ファイル操作のワーカー. 画面からはジョブを始め, メッセージで結果を受け取る.
 
+mod actions;
 mod fastcopy;
 mod native;
 pub(crate) mod recycle;
@@ -15,7 +16,8 @@ use tana_core::fileops::{Conflict, ConflictAnswer, Operation, PathPair, Transfer
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
-pub use native::{new_folder, rename};
+pub use actions::{start_action, Action, ActionResult};
+pub use native::NameError;
 
 pub const WM_FILE_OPERATION: u32 = WM_APP + 9;
 

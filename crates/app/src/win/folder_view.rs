@@ -115,6 +115,23 @@ impl FolderView {
         self.start(hwnd);
     }
 
+    pub fn reread_select(&mut self, hwnd: HWND, name: Option<OsString>) {
+        self.pending_selection = name;
+        self.reread(hwnd, false);
+    }
+
+    pub fn clear_filter_if_excluding(&mut self, name: &OsStr) -> bool {
+        if !self.filter().matches_name(name) {
+            self.navigation.set_filter("");
+            return true;
+        }
+        false
+    }
+
+    pub fn is_reading(&self) -> bool {
+        self.events.is_some()
+    }
+
     pub fn start(&mut self, hwnd: HWND) {
         let ticket = self.read.begin();
         self.events = None;

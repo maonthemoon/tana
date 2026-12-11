@@ -1,5 +1,6 @@
 use super::{path_label, Operation, PathPair};
 use crate::listing::{size_text, LocalDateTime};
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::time::Duration;
 
@@ -194,6 +195,28 @@ pub enum UndoAction {
     },
     Rename(PathPair),
     Recycle(Vec<PathPair>),
+}
+
+pub fn recycle_status(moved: usize, no_bin: bool, failure: Option<&str>) -> String {
+    if no_bin {
+        return "No Recycle Bin on this drive · nothing was deleted".into();
+    }
+    let mut text = format!("Moved {} to the Recycle Bin", item_count(moved));
+    if let Some(reason) = failure {
+        if moved == 0 {
+            return format!("Can't move to the Recycle Bin: {reason}");
+        }
+        text.push_str(&format!(" · {reason}"));
+    }
+    text
+}
+
+/// 消えた最初の行の次に残っている行を選ぶ. 末尾なら前の行を選ぶ.
+pub fn recycle_selection<'a>(rows: &'a [OsString], removed: &HashSet<&OsStr>) -> Option<&'a OsStr> {
+    let index = rows.iter().position(|name| removed.contains(name.as_os_str()))?;
+    rows[index + 1..].iter().chain(rows[..index].iter().rev())
+        .find(|name| !removed.contains(name.as_os_str()))
+        .map(OsString::as_os_str)
 }
 
 impl UndoAction {

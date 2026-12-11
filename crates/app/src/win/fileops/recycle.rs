@@ -46,7 +46,7 @@ pub(crate) fn start(
     Ok(id)
 }
 
-fn recycle(id: usize, paths: &[PathBuf], folder: &Path) -> RecycleResult {
+pub(super) fn recycle(id: usize, paths: &[PathBuf], folder: &Path) -> RecycleResult {
     let mut result = RecycleResult { id, ..RecycleResult::default() };
     if let Err(code) = recycle_on_sta(paths, &mut result) {
         result.failures.extend(paths.iter().map(|path| (path.clone(), error_text(path, code))));

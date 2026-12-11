@@ -5,6 +5,7 @@ use crate::win::diag;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, Metadata};
+use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -50,6 +51,37 @@ pub fn run(
         result.done, result.replaced, result.skipped, result.failed, u8::from(result.canceled),
     ));
     outcome
+}
+
+/// 元の名前で書き戻す. 通常の転送と同じ実行処理を使い, 同名時は書き込まない.
+pub fn undo_move(id: JobId, pair: &PathPair) -> bool {
+    let source = PathBuf::from(&pair.destination);
+    let target = Path::new(&pair.source);
+    if !target.symlink_metadata().is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
+        return false;
+    }
+    let Some(parent) = target.parent() else { return false };
+    let Ok(destination) = fs::canonicalize(parent) else { return false };
+    let job = Job {
+        operation: Operation::Move,
+        sources: vec![source.clone()],
+        destination: parent.to_owned(),
+    };
+    let cancel = AtomicBool::new(false);
+    let mut scanned = HashMap::new();
+    let Ok((source, count)) = scan_source(&source, &job, &destination, &cancel, &mut scanned) else {
+        return false;
+    };
+    let item = PlannedItem {
+        paths: PathPair { source: source.path, destination: pair.source.clone() },
+        action: TransferAction::Write,
+    };
+    let mut outcome = Outcome::default();
+    let progress = Progress::new(count);
+    let mut execution = Execution::new(id, job.operation, &cancel, &progress, &scanned, &mut outcome, 1);
+    execution.prepare(0, &item.paths, &item.action, false);
+    execution.finish(parent, &[item]);
+    outcome.summary.done == 1
 }
 
 fn transfer(

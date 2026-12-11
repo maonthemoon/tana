@@ -62,6 +62,37 @@ pub fn rename_selection(name: &str, directory: bool) -> Range<usize> {
     0..name[..end].encode_utf16().count()
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RenameInput {
+    Commit,
+    Cancel,
+}
+
+pub enum RenameTrigger {
+    Key { key: u16, modified: bool, composing: bool },
+    OutsideClick,
+}
+
+impl RenameInput {
+    pub fn from_trigger(trigger: RenameTrigger) -> Option<Self> {
+        match trigger {
+            RenameTrigger::OutsideClick
+            | RenameTrigger::Key { key: 0x0D, modified: false, composing: false } => Some(Self::Commit),
+            RenameTrigger::Key { key: 0x1B, modified: false, composing: false } => Some(Self::Cancel),
+            _ => None,
+        }
+    }
+
+    /// 入力欄を閉じるだけならNone, 書き換えるなら検証済みの名前を返す.
+    pub fn new_name(self, original: &OsStr, input: &OsStr) -> Result<Option<OsString>, String> {
+        if self == Self::Cancel || original == input {
+            return Ok(None);
+        }
+        let name = validate_name(input.to_str().ok_or("Type a valid name")?)?;
+        Ok((original != name).then(|| OsString::from(name)))
+    }
+}
+
 /// 前後の空白を除いた名前か, 帯に出す文言を返す.
 pub fn validate_name(input: &str) -> Result<&str, String> {
     let name = input.trim();
