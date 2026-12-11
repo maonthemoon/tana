@@ -1,5 +1,7 @@
 //! 棚(Tana)のWindowsに依存しない部分.
 
+pub mod placement;
+
 #[cfg(test)]
 mod tests {
     #[test]
