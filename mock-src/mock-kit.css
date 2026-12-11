@@ -39,7 +39,6 @@ body { background: var(--pg-bg); color: var(--pg-text); font-family: var(--font)
 /* 画面(決まった大きさで作り, 幅に合わせて縮める) */
 .mk-screen { position: relative; width: 100%; overflow: hidden; border-radius: 10px; background: var(--sc-wall); box-shadow: 0 0 0 1px var(--pg-line); }
 .mk-sizer { position: relative; }
-.mk-screen.is-pan { overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
 .mk-stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; font-family: var(--font); line-height: 1.4; color: var(--sc-text); }
 .mk-layer { position: absolute; inset: 0; }
 

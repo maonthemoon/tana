@@ -13,18 +13,15 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 保存できなくても動く */ } },
   };
 
-  // 画面: 決まった大きさ(W×H)で描き, 置き場所の幅に合わせて縮める
-  // 狭い画面(携帯)では0.8倍より小さくせず, 横にスクロールして見る. 字が読めなくなるため
-  const MIN_SCALE = 0.8;
+  // 画面: 決まった大きさ(W×H)で描き, 置き場所の幅に合わせて縮める(携帯でも全体が見える大きさにする)
+  // 携帯で字が小さいときは, 見る人がピンチで拡大する. 横にスクロールする形は, 携帯で見づらいのでやめた(2026-12-11)
   function screen(el, W, H) {
     el.classList.add("mk-screen");
     el.innerHTML = `<div class="mk-sizer"><div class="mk-stage" style="width:${W}px;height:${H}px"></div></div>`;
     const sizer = el.firstChild;
     const stage = sizer.firstChild;
     const fit = () => {
-      const k = Math.max(el.clientWidth / W, MIN_SCALE);
-      const pan = el.clientWidth / W < MIN_SCALE;
-      el.classList.toggle("is-pan", pan);
+      const k = el.clientWidth / W;
       sizer.style.width = Math.round(W * k) + "px";
       sizer.style.height = Math.round(H * k) + "px";
       stage.style.transform = `scale(${k})`;
@@ -33,15 +30,6 @@
     new ResizeObserver(fit).observe(el);
     fit();
     return stage;
-  }
-  // 横にスクロールしているとき, 見てほしい部品(画面の中の要素)が真ん中に来るようにする
-  function focus(stage, target) {
-    const el = stage.closest(".mk-screen");
-    if (!el || !el.classList.contains("is-pan") || !target) return;
-    const k = +stage.dataset.k || 1;
-    // 見せたい部品が画面より広いときは, 左端をそろえる(題と欄の名前が見えるように)
-    const left = target.offsetLeft * k, w = target.offsetWidth * k;
-    el.scrollLeft = Math.max(0, w > el.clientWidth ? left - 8 : left + w / 2 - el.clientWidth / 2);
   }
 
   // 案の選択
@@ -143,7 +131,6 @@
       const prev = cur > 0 ? stateAt(cur - 1) : null, S = stateAt(cur);
       ctx.flash = animate && prev ? (cfg.diff ? cfg.diff(prev, S) : {}) : {};
       render(S, choice, ctx);
-      focus(stage, cfg.focus ? cfg.focus(S, choice, stage) : stage.querySelector("[data-focus]"));
       const axes = groups.filter((g) => g.scenes && g.scenes.includes(cur)).map((g) => g.title.split(".")[0]);
       caption.innerHTML = steps[cur].caption + (axes.length ? ` <span class="mk-axes">この場面で比べる軸: ${axes.join(", ")}</span>` : "");
       dots.querySelectorAll(".mk-dot").forEach((d, k) => { d.classList.toggle("is-cur", k === cur); d.classList.toggle("is-done", k < cur); });
