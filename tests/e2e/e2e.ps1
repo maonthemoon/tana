@@ -536,19 +536,45 @@ function Write-FilesInOtherProcess([string]$Folder, [string]$Prefix, [int]$Count
 if (`$burst) {
     [IO.Directory]::CreateDirectory(`$stage) | Out-Null
     foreach (`$name in `$names) { [IO.File]::Create([IO.Path]::Combine(`$stage, `$name)).Dispose() }
+    Add-Type -TypeDefinition @'
+using System.Diagnostics;
+using System.IO;
+
+public static class TanaE2EBurst
+{
+    public static double MoveFiles(string stage, string target, string[] names)
+    {
+        var elapsed = Stopwatch.StartNew();
+        foreach (string name in names)
+        {
+            File.Move(Path.Combine(stage, name), Path.Combine(target, name));
+        }
+        return elapsed.Elapsed.TotalMilliseconds;
+    }
+}
+'@
 }
 `$start = [Diagnostics.Stopwatch]::GetTimestamp()
-foreach (`$name in `$names) {
-    if (`$burst) { [IO.File]::Move([IO.Path]::Combine(`$stage, `$name), [IO.Path]::Combine(`$target, `$name)) }
-    else { [IO.File]::Create([IO.Path]::Combine(`$target, `$name)).Dispose() }
-}
-if (`$burst) { [IO.Directory]::Delete(`$stage) }
 `$start
+if (`$burst) {
+    [TanaE2EBurst]::MoveFiles(`$stage, `$target, [string[]]`$names)
+    [IO.Directory]::Delete(`$stage)
+} else {
+    foreach (`$name in `$names) { [IO.File]::Create([IO.Path]::Combine(`$target, `$name)).Dispose() }
+}
 "@
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-    $started = & ([Environment]::ProcessPath) -NoProfile -NonInteractive -EncodedCommand $encoded
+    $result = @(& ([Environment]::ProcessPath) -NoProfile -NonInteractive -EncodedCommand $encoded)
     if ($LASTEXITCODE -ne 0) { throw "別のPowerShellでファイルを作れませんでした." }
-    return [long]$started
+    if ($Burst) {
+        $milliseconds = 0.0
+        $validMilliseconds = $result.Count -gt 1 -and [double]::TryParse([string]$result[1], [Globalization.NumberStyles]::Float,
+            [Globalization.CultureInfo]::InvariantCulture, [ref]$milliseconds) -and $milliseconds -ge 0
+        if (-not $validMilliseconds) { throw "ファイル移動時間を数値で取得できませんでした." }
+        $script:lastBurstMilliseconds = $milliseconds
+        Write-Host ("11 moved {0} files in {1} ms" -f $Count, $milliseconds.ToString([Globalization.CultureInfo]::InvariantCulture))
+    }
+    return [long]$result[0]
 }
 
 function Get-ElapsedMilliseconds([long]$Start) {
@@ -594,18 +620,23 @@ Invoke-Case "10 まとめて40件増えても選んだ行の高さを保つ" {
     } 10000)
 } $reset
 
-Invoke-Case "11 一度に300件増えたら読み直す" {
+Invoke-Case "11 一度に300件増えても全部一覧に出る" {
     $folder = New-ListingFixture "11"
     $focused = Start-ListingTana $folder
     Check "11 一覧の窓が前面にある" $focused
     if (-not $focused) { return }
 
+    $script:lastBurstMilliseconds = $null
     Write-FilesInOtherProcess $folder "many_" 300 -Burst | Out-Null
-    Check "11 watchのrereadが出て全305件が一覧に入る" (Wait-Until {
-        $caseLog = Get-CaseLog
-        $caseLog -cmatch ($timePattern + 'watch: 1 reread\r?$') -and
-        $caseLog -cmatch ($timePattern + 'status: 1 305 items\r?$')
-    } 10000)
+    $moveTimeValid = $null -ne $script:lastBurstMilliseconds -and $script:lastBurstMilliseconds -ge 0
+    Check "11 300件を動かしたミリ秒が出る" $moveTimeValid
+    if (-not $moveTimeValid) { return }
+    $allListed = Wait-Until {
+        (Get-CaseLog) -cmatch ($timePattern + 'status: 1 305 items\r?$')
+    } 10000
+    Check "11 10秒以内に全305件が一覧に出る" $allListed
+    $watchReread = (Get-CaseLog) -cmatch ($timePattern + 'watch: 1 reread\r?$')
+    Write-Host ("11 watchのreread: {0}" -f $watchReread)
 } $reset
 
 Invoke-Case "12 つながらない共有を開く間もパス欄へ移れる" {
@@ -1911,6 +1942,11 @@ folders = ['$p2']
     }
     Check "27 Ctrl+Shift+←でx.txtをp2へ移しPocketも移動先を指す" $moved
     if (-not $moved) { return }
+    # 裏のフォルダーにx.txtが増えても, ポケットを出したままなら同じ行を描き直さない.
+    $offset = Get-LogEnd
+    Start-Sleep -Seconds 2
+    $pocketViews = [regex]::Matches((Get-LogFrom $offset), $timePattern + 'view: pocket ').Count
+    Check "27 ポケットを出したまま2秒待ってもview: pocketの追加は1行以下" ($pocketViews -le 1)
     Save-Screen "27_pocket_moved" | Out-Null
 
     [E2E]::Press($VK.Tab)

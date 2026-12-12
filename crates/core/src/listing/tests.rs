@@ -363,7 +363,7 @@ fn event_arriving_at_deadline_keeps_the_expired_batch() {
 
 #[test]
 fn rereads_only_when_a_batch_exceeds_256_events() {
-    for count in [256, 257] {
+    for count in [255, 256, 257] {
         let now = Instant::now();
         let mut batcher = ChangeBatcher::default();
         let mut list = Listing::default();
@@ -372,16 +372,34 @@ fn rereads_only_when_a_batch_exceeds_256_events() {
             assert!(batcher.push(now, Change::Created(file(&format!("new{i}")))).is_none());
         }
         let update = list.apply(batcher.take_ready(now + Duration::from_millis(150)).unwrap());
-        if count == 256 {
+        if count <= 256 {
             let Update::Applied(changes) = update else { panic!("256件は反映する") };
-            assert_eq!(changes.added.len(), 256);
-            assert_eq!(list.len(), 257);
+            assert_eq!(changes.added.len(), count);
+            assert_eq!(list.len(), count + 1);
         } else {
             assert_eq!(update, Update::Reread);
             assert_eq!(list.len(), 1);
         }
         assert!(list.contains(OsStr::new("existing")));
     }
+}
+
+#[test]
+fn separate_batches_of_300_events_do_not_reread() {
+    let now = Instant::now();
+    let at = |ms| now + Duration::from_millis(ms);
+    let mut batcher = ChangeBatcher::default();
+    let mut list = Listing::default();
+
+    for i in 0..200 {
+        assert!(batcher.push(now, Change::Created(file(&format!("first{i}")))).is_none());
+    }
+    assert!(matches!(list.apply(batcher.take_ready(at(150)).unwrap()), Update::Applied(_)));
+    for i in 0..100 {
+        assert!(batcher.push(at(150), Change::Created(file(&format!("second{i}")))).is_none());
+    }
+    assert!(matches!(list.apply(batcher.take_ready(at(300)).unwrap()), Update::Applied(_)));
+    assert_eq!(list.len(), 300);
 }
 
 #[test]

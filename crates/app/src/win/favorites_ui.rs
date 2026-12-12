@@ -92,16 +92,12 @@ impl Window {
         if self.favorites.borrow().column { paint::column_width(self.dpi.get()) } else { 0 }
     }
 
-    pub fn paint_side(&self) -> paint::Side {
-        let state = self.favorites.borrow();
-        let column = state.column.then(|| {
-            let rows = favorites::current().into_folders();
-            let folder = self.view.borrow().folder().to_string_lossy().into_owned();
-            let key = path_key(&folder);
-            let current = rows.iter().position(|row| path_key(row) == key);
-            paint::ColumnPaint { rows, current, hot: state.hot }
-        });
-        paint::Side { star_on: state.column, column }
+    pub fn paint_column(&self) -> paint::ColumnPaint {
+        let rows = favorites::current().into_folders();
+        let folder = self.view.borrow().folder().to_string_lossy().into_owned();
+        let key = path_key(&folder);
+        let current = rows.iter().position(|row| path_key(row) == key);
+        paint::ColumnPaint { rows, current, hot: self.favorites.borrow().hot }
     }
 
     fn log_shown(&self, place: Place, line: Option<String>) {
@@ -305,20 +301,27 @@ impl Window {
 
     /// Favoritesが変わった(どの窓で変えても, 人が設定ファイルを直しても来る).
     pub unsafe fn favorites_changed(&self, hwnd: HWND) {
-        let open = {
+        let (open, column) = {
             let mut state = self.favorites.borrow_mut();
             if let Some(dropdown) = state.dropdown.as_mut() {
                 dropdown.refresh(&favorites::current(), dict::get());
             }
             state.hot = None;
-            state.dropdown.is_some()
+            (state.dropdown.is_some(), state.column)
         };
         if open {
             self.update_dropdown(hwnd);
         }
         self.log_column();
         self.refresh_chooser(hwnd);
-        let _ = InvalidateRect(Some(hwnd), None, false);
+        if column {
+            self.invalidate_column(hwnd);
+        }
+    }
+
+    pub(super) unsafe fn invalidate_column(&self, hwnd: HWND) {
+        let area = RECT { left: 0, top: 0, right: self.pane_left(), bottom: self.list_layout(hwnd).status_top };
+        let _ = InvalidateRect(Some(hwnd), Some(&area), false);
     }
 
     fn log_column(&self) {
@@ -405,7 +408,7 @@ impl Window {
                 self.favorites.borrow_mut().tracking = false;
             }
         }
-        let _ = InvalidateRect(Some(hwnd), None, false);
+        self.invalidate_column(hwnd);
     }
 
     pub unsafe fn column_leave(&self, hwnd: HWND) {
@@ -415,7 +418,7 @@ impl Window {
             state.hot.take().is_some()
         };
         if changed {
-            let _ = InvalidateRect(Some(hwnd), None, false);
+            self.invalidate_column(hwnd);
         }
     }
 

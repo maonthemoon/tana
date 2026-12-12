@@ -375,11 +375,13 @@ impl FolderView {
         }
     }
 
-    pub fn highlight_tick(&mut self, hwnd: HWND) {
+    pub fn highlight_tick(&mut self, hwnd: HWND) -> bool {
+        let had_highlights = !self.highlights.is_empty();
         self.highlights.retain(|_, started| started.elapsed() < HIGHLIGHT_TIME);
         if self.highlights.is_empty() {
             self.stop_highlight_timer(hwnd);
         }
+        had_highlights
     }
 
     fn stop_highlight_timer(&self, hwnd: HWND) {
@@ -540,6 +542,10 @@ impl FolderView {
             diag::log(&line);
             self.last_log = Some(line);
         }
+        self.log_status(number);
+    }
+
+    pub fn log_status(&mut self, number: u32) {
         let status = self.status();
         if status != self.last_status {
             diag::log(&format!("status: {number} {status}"));

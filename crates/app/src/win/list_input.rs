@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use tana_core::fileops::ClipboardCommand;
 use tana_core::listing::{ScrollPosition, SelectionAction};
+use tana_core::pocket::RowsSnapshot;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Controls::SetScrollInfo;
@@ -69,6 +70,13 @@ impl Window {
             let mut view = self.pocket_view.borrow_mut();
             let pos = view.scroll.top();
             view.scroll.set(pos, count, layout.page);
+            let client = self.pane_client(hwnd);
+            let rows = pocket::with_items(|items| RowsSnapshot::new(items, &view.selection, view.scroll.top()));
+            let refreshed = (rows, client.right, client.bottom, self.dpi.get());
+            if view.refreshed.as_ref() == Some(&refreshed) {
+                return;
+            }
+            view.refreshed = Some(refreshed);
             (count, view.scroll.top())
         } else {
             let mut view = self.view.borrow_mut();
@@ -254,7 +262,9 @@ impl Window {
     pub unsafe fn update_rows(&self, hwnd: HWND) {
         let page = self.folder_layout(hwnd).page;
         self.view.borrow_mut().update_rows(self.show_hidden.get(), page);
-        self.refresh_list(hwnd);
+        if self.has_visible_folder() {
+            self.refresh_list(hwnd);
+        }
     }
 
     pub unsafe fn on_list_click(&self, hwnd: HWND, button: WPARAM, point: LPARAM, double: bool) {

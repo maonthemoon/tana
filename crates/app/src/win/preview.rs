@@ -3,7 +3,7 @@
 mod draw;
 mod loader;
 
-use super::{diag, open_file, pocket, window_of, Window};
+use super::{diag, icons, open_file, pocket, window_of, Window};
 use loader::{Loader, Request};
 use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
@@ -315,8 +315,20 @@ unsafe fn create(owner: HWND, root: &Window, source: Source, item: Item) -> Resu
 pub(super) unsafe fn reposition(hwnd: HWND, owner: HWND) {
     if !hwnd.is_invalid() && !IsIconic(owner).as_bool() {
         if let Ok(rect) = bounds(owner) {
+            let mut current = RECT::default();
+            if GetWindowRect(hwnd, &mut current).is_ok() && current == rect {
+                return;
+            }
             let _ = SetWindowPos(hwnd, None, rect.left, rect.top, rect.right - rect.left,
                 rect.bottom - rect.top, SWP_NOACTIVATE | SWP_NOZORDER);
+        }
+    }
+}
+
+pub(super) unsafe fn redraw_icons(hwnd: HWND, loaded: &[icons::Kind]) {
+    if let Some(state) = state_of(hwnd) {
+        if loaded.contains(&icons::Kind::file(state.borrow().item.name())) {
+            let _ = InvalidateRect(Some(hwnd), None, false);
         }
     }
 }

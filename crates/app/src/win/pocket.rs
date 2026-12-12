@@ -1,6 +1,6 @@
 //! プロセス全体のポケットと, 各窓のポケットの選択. パスの確認はトレイの窓へ結果を返す.
 
-use super::{clipboard, diag, favorites, fileops, netprobe, open_file, window_of, within, Window, WINDOWS};
+use super::{clipboard, diag, favorites, fileops, icons, netprobe, open_file, window_of, within, Window, WINDOWS};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -11,7 +11,7 @@ use std::time::Duration;
 use tana_core::fileops::{Operation, PathPair};
 use tana_core::listing::{ScrollPosition, Selection, SelectionAction};
 use tana_core::messages;
-use tana_core::pocket::{AddResult, Pocket, PocketItem};
+use tana_core::pocket::{AddResult, Pocket, PocketItem, RowsSnapshot};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -34,6 +34,8 @@ pub(super) struct View {
     pub selection: Selection,
     pub scroll: ScrollPosition,
     pub wheel_remainder: i32,
+    pub refreshed: Option<(RowsSnapshot, i32, i32, u32)>,
+    pub logged: Option<RowsSnapshot>,
 }
 
 struct Paste {
@@ -160,7 +162,7 @@ pub fn import(paths: Vec<PathBuf>) {
     submit(Job::Import(paths));
 }
 
-unsafe fn redraw() {
+unsafe fn redraw(count_changed: bool) {
     let roots = WINDOWS.with_borrow(|windows| windows.clone());
     for root in roots {
         if let Some(left) = window_of(root) {
@@ -172,7 +174,7 @@ unsafe fn redraw() {
                 });
                 if right.pocket.get() {
                     right.refresh_list(hwnd);
-                } else {
+                } else if count_changed {
                     right.invalidate_split(hwnd);
                 }
             }
@@ -190,7 +192,7 @@ unsafe fn add(items: Vec<(OsString, bool)>) -> (AddResult, usize, Vec<String>) {
     if result.added != 0 || result.already != 0 {
         diag::log(&format!("pocket: add {} dup={} total={total}", result.added, result.already));
         if result.added > 0 {
-            redraw();
+            redraw(true);
         }
         check();
     }
@@ -219,7 +221,7 @@ pub unsafe fn receive() {
                     for (path, missing) in changed {
                         diag::log(&format!("pocket: missing {} {}", Path::new(&path).display(), u8::from(missing)));
                     }
-                    redraw();
+                    redraw(false);
                 }
                 if let Some(paste) = paste {
                     paste.finish(&answers);
@@ -255,12 +257,16 @@ pub unsafe fn moved(moved: &[PathPair], merged: &[PathPair]) {
     if moved.is_empty() && merged.is_empty() {
         return;
     }
-    let changed = STATE.with_borrow_mut(|state| state.pocket.apply_transfer_moves(moved, merged));
+    let (changed, count_changed) = STATE.with_borrow_mut(|state| {
+        let before = state.pocket.len();
+        let changed = state.pocket.apply_transfer_moves(moved, merged);
+        (changed, before != state.pocket.len())
+    });
     if !changed.is_empty() {
         for pair in changed {
             diag::log(&format!("pocket: moved {} -> {}", Path::new(&pair.source).display(), Path::new(&pair.destination).display()));
         }
-        redraw();
+        redraw(count_changed);
         check();
     }
 }
@@ -286,6 +292,14 @@ impl Paste {
 }
 
 impl Window {
+    pub(super) fn pocket_icons_changed(&self, page: usize, loaded: &[icons::Kind]) -> bool {
+        let top = self.pocket_view.borrow().scroll.top();
+        with_items(|items| items.iter().skip(top).take(page + 1).any(|item| {
+            let kind = if item.folder { icons::Kind::Folder } else { icons::Kind::file(&item.path) };
+            loaded.contains(&kind)
+        }))
+    }
+
     pub(super) unsafe fn add_selection_to_pocket(&self, hwnd: HWND) {
         let items: Vec<_> = if self.pocket.get() {
             let view = self.pocket_view.borrow();
@@ -317,9 +331,15 @@ impl Window {
     }
 
     pub(super) unsafe fn clear_pocket(&self, hwnd: HWND) {
-        STATE.with_borrow_mut(|state| state.pocket.clear());
+        let count_changed = STATE.with_borrow_mut(|state| {
+            let had_items = !state.pocket.is_empty();
+            state.pocket.clear();
+            had_items
+        });
         diag::log("pocket: clear");
-        redraw();
+        if count_changed {
+            redraw(true);
+        }
         status(self.root(hwnd), messages::pocket_cleared());
     }
 
@@ -333,7 +353,7 @@ impl Window {
         });
         if removed > 0 {
             diag::log(&format!("pocket: remove {removed} total={}", count()));
-            redraw();
+            redraw(true);
             status(self.root(hwnd), messages::pocket_removed(removed));
         }
     }

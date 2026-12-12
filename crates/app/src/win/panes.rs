@@ -128,9 +128,10 @@ impl Window {
     pub(super) unsafe fn activate_pane(&self, hwnd: HWND) {
         let root = self.root(hwnd);
         let Some(left) = window_of(root) else { return };
-        if left.active_right.replace(self.is_right()) != self.is_right() {
-            diag::log(if self.is_right() { "pane: focus right" } else { "pane: focus left" });
+        if left.active_right.replace(self.is_right()) == self.is_right() {
+            return;
         }
+        diag::log(if self.is_right() { "pane: focus right" } else { "pane: focus left" });
         self.update_title(hwnd);
         let _ = InvalidateRect(Some(root), None, false);
         let right = left.right_handle();
@@ -283,6 +284,7 @@ impl Window {
                 left.log_buttons(self.parent);
             }
         } else {
+            self.pocket_view.borrow_mut().refreshed = None;
             self.layout(hwnd);
             let _ = ShowWindow(self.edit.get(), SW_SHOWNA);
             if !self.view.borrow().navigation.filter().is_empty() {
@@ -473,28 +475,32 @@ impl Window {
 
     pub(super) unsafe fn refresh_chooser(&self, hwnd: HWND) {
         let mut favorites = favorites::current();
-        {
+        let changed = {
             let mut state = self.chooser.borrow_mut();
             let Some(chooser) = state.as_mut() else { return };
+            let selected = chooser.list.selected();
             chooser.list.refresh(&favorites, None);
             if chooser.list.selected().is_none() {
                 chooser.list.key(&mut favorites, DropdownKey::Down, None);
             }
             let rows = chooser.list.rows();
-            if chooser.logged.as_deref() != Some(rows) {
+            let rows_changed = chooser.logged.as_deref() != Some(rows);
+            if rows_changed {
                 let names: Vec<_> = rows.iter().map(|path| display_name(path)).collect();
                 diag::log(&format!("favs: show right {}", names.join("|")));
                 chooser.logged = Some(rows.to_vec());
             }
-        }
-        self.reveal_chooser_row(hwnd);
+            rows_changed || selected != chooser.list.selected()
+        };
+        self.reveal_chooser_row(hwnd, changed);
     }
 
     unsafe fn chooser_key(&self, hwnd: HWND, key: VIRTUAL_KEY) {
         let mut favorites = favorites::current();
-        let path = {
+        let (path, changed) = {
             let mut state = self.chooser.borrow_mut();
             let Some(chooser) = state.as_mut() else { return };
+            let selected = chooser.list.selected();
             match key {
                 VK_UP if chooser.list.selected().is_some_and(|index| index > 0) => {
                     chooser.list.key(&mut favorites, DropdownKey::Up, None);
@@ -503,29 +509,33 @@ impl Window {
                 VK_RETURN => {}
                 _ => return,
             }
-            chooser.list.selected_path().filter(|_| key == VK_RETURN).map(PathBuf::from)
+            (chooser.list.selected_path().filter(|_| key == VK_RETURN).map(PathBuf::from),
+                selected != chooser.list.selected())
         };
         if let Some(path) = path {
             self.visit_address(hwnd, &path, None);
         } else {
-            self.reveal_chooser_row(hwnd);
+            self.reveal_chooser_row(hwnd, changed);
         }
     }
 
-    unsafe fn reveal_chooser_row(&self, hwnd: HWND) {
+    unsafe fn reveal_chooser_row(&self, hwnd: HWND, changed: bool) {
         let area = self.chooser_bounds(hwnd);
         let visible = paint::dropdown_fit(area.bottom - area.top, self.dpi.get());
         if let Some(chooser) = self.chooser.borrow_mut().as_mut() {
+            let old_top = chooser.top;
             if let Some(index) = chooser.list.selected() {
                 chooser.top = chooser.top.clamp((index + 1).saturating_sub(visible), index);
             } else {
                 chooser.top = 0;
             }
+            if (changed || chooser.top != old_top) && !self.pocket.get() {
+                let _ = InvalidateRect(Some(hwnd), Some(&area), false);
+            }
         }
-        let _ = InvalidateRect(Some(hwnd), None, false);
     }
 
-    unsafe fn chooser_bounds(&self, hwnd: HWND) -> RECT {
+    pub(super) unsafe fn chooser_bounds(&self, hwnd: HWND) -> RECT {
         let mut client = self.pane_client(hwnd);
         client.top = scale(38, self.dpi.get()).min(client.bottom);
         client

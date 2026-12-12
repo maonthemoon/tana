@@ -498,18 +498,34 @@ unsafe extern "system" fn field_proc(
 }
 
 unsafe fn redraw_icons() {
-    if icons::receive() {
-        operation_windows::invalidate_icons();
-        settings::repaint();
-        for hwnd in pane_handles() {
-            let _ = InvalidateRect(Some(hwnd), None, false);
-            if let Some(window) = window_of(hwnd) {
-                let preview = window.preview.get();
-                if !preview.is_invalid() {
-                    let _ = InvalidateRect(Some(preview), None, false);
-                }
-            }
+    let loaded = icons::receive();
+    if loaded.is_empty() {
+        return;
+    }
+    operation_windows::invalidate_icons();
+    settings::repaint();
+    let folder_icon = loaded.contains(&icons::Kind::Folder);
+    for hwnd in pane_handles() {
+        let Some(window) = window_of(hwnd) else { continue };
+        if folder_icon && window.pane_left() > 0 && !favorites::current().is_empty() {
+            window.invalidate_column(hwnd);
         }
+        if window.pocket.get() || window.has_folder() {
+            let layout = window.list_layout(hwnd);
+            let changed = if window.pocket.get() {
+                window.pocket_icons_changed(layout.page, &loaded)
+            } else {
+                let view = window.view.borrow();
+                view.rows.iter().skip(view.scroll.top()).take(layout.page + 1)
+                    .any(|row| loaded.contains(&icons::Kind::entry(row.entry())))
+            };
+            if changed {
+                let _ = InvalidateRect(Some(hwnd), Some(&layout.rows_rect()), false);
+            }
+        } else if folder_icon && !favorites::current().is_empty() {
+            let _ = InvalidateRect(Some(hwnd), Some(&window.chooser_bounds(hwnd)), false);
+        }
+        preview::redraw_icons(window.preview.get(), &loaded);
     }
 }
 
@@ -827,19 +843,26 @@ unsafe fn window_proc_inner(
         }
         watch_folder::WM_FOLDER_WATCH if lp.0 as usize == window.pane_id => {
             let page = window.folder_layout(hwnd).page;
-            if window.view.borrow_mut().watch_message(hwnd, wp.0, window.pane_id, window.number, window.show_hidden.get(), page) {
+            if window.view.borrow_mut().watch_message(hwnd, wp.0, window.pane_id, window.number, window.show_hidden.get(), page)
+                && window.has_visible_folder()
+            {
                 window.refresh_list(hwnd);
             }
             LRESULT(0)
         }
         WM_TIMER if wp.0 == HIGHLIGHT_TIMER => {
-            window.view.borrow_mut().highlight_tick(hwnd);
-            let _ = InvalidateRect(Some(hwnd), None, false);
+            // ポケットを開いている間も, 裏で監視しているフォルダーの強調表示は期限どおり消す.
+            if window.view.borrow_mut().highlight_tick(hwnd) && window.has_visible_folder() {
+                let rows = window.folder_layout(hwnd).rows_rect();
+                let _ = InvalidateRect(Some(hwnd), Some(&rows), false);
+            }
             LRESULT(0)
         }
         WM_TIMER if wp.0 == READ_TIMER => {
             let page = window.folder_layout(hwnd).page;
-            if window.view.borrow_mut().receive(hwnd, window.pane_id, window.number, window.show_hidden.get(), page) {
+            if window.view.borrow_mut().receive(hwnd, window.pane_id, window.number, window.show_hidden.get(), page)
+                && window.has_visible_folder()
+            {
                 window.refresh_list(hwnd);
             }
             LRESULT(0)
@@ -847,12 +870,12 @@ unsafe fn window_proc_inner(
         WM_TIMER if wp.0 == FILE_STATUS_TIMER => {
             if window.view.borrow_mut().expire_file_status() {
                 let _ = KillTimer(Some(hwnd), FILE_STATUS_TIMER);
-                window.refresh_list(hwnd);
+                window.refresh_file_status(hwnd);
             }
             LRESULT(0)
         }
         WM_TIMER if wp.0 == LOADING_TIMER => {
-            if window.view.borrow_mut().loading_timeout(hwnd) {
+            if window.view.borrow_mut().loading_timeout(hwnd) && window.has_visible_folder() {
                 window.refresh_list(hwnd);
             }
             LRESULT(0)
@@ -1018,8 +1041,21 @@ impl Window {
             view.file_status = Some((text, Instant::now() + FILE_STATUS_TIME));
         }
         SetTimer(Some(hwnd), FILE_STATUS_TIMER, FILE_STATUS_TIME.as_millis() as u32, None);
-        self.refresh_list(hwnd);
-        let _ = InvalidateRect(Some(hwnd), None, false);
+        self.refresh_file_status(hwnd);
+    }
+
+    unsafe fn refresh_file_status(&self, hwnd: HWND) {
+        if self.e2e && self.has_visible_folder() {
+            self.view.borrow_mut().log_status(self.number);
+        }
+        if self.right_is_active() == self.is_right() {
+            let root = self.root(hwnd);
+            let mut area = RECT::default();
+            if GetClientRect(root, &mut area).is_ok() {
+                area.top = (area.bottom - tana_core::placement::scale(28, self.dpi.get())).max(0);
+                let _ = InvalidateRect(Some(root), Some(&area), false);
+            }
+        }
     }
 
     unsafe fn update_path(&self, hwnd: HWND) {

@@ -7,6 +7,7 @@ use super::util::rgb;
 use std::path::PathBuf;
 use tana_core::listing::{SortColumn, SortOrder};
 use tana_core::placement::scale;
+use tana_core::pocket::RowsSnapshot;
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::*;
@@ -146,6 +147,10 @@ impl Layout {
         Self::with_row_height(client, dpi, count, false, 0, false, 40)
     }
 
+    pub(super) fn rows_rect(&self) -> RECT {
+        RECT { left: self.left, top: self.rows_top, right: self.list_right, bottom: self.status_top }
+    }
+
     fn with_row_height(client: RECT, dpi: u32, count: usize, filtering: bool, left: i32, status_bar: bool, row_height: i32) -> Self {
         let s = |px| scale(px, dpi);
         let filter_height = if filtering { 32 } else { 0 };
@@ -199,13 +204,6 @@ impl Layout {
     }
 }
 
-/// 一覧の外側(☆と左のFavoritesの欄)の描き方.
-pub struct Side {
-    /// `☆`をアクセントの色にする(左の欄を出している間).
-    pub star_on: bool,
-    pub column: Option<ColumnPaint>,
-}
-
 /// 左のFavoritesの欄に描くもの.
 pub struct ColumnPaint {
     /// フォルダーのパス(Favoritesの並び順).
@@ -214,12 +212,6 @@ pub struct ColumnPaint {
     pub current: Option<usize>,
     /// カーソルのある行と, それが`×`の上か.
     pub hot: Option<(usize, bool)>,
-}
-
-impl Side {
-    pub fn left(&self, dpi: u32) -> i32 {
-        if self.column.is_some() { column_width(dpi) } else { 0 }
-    }
 }
 
 pub fn paint(hwnd: HWND, pane: &Window) {
@@ -237,8 +229,9 @@ pub(super) unsafe fn paint_buffered(hwnd: HWND, draw: impl FnOnce(HDC, RECT)) {
             draw(hdc, client);
         } else {
             let old = SelectObject(buffer, bitmap.into());
-            draw(buffer, client);
             let r = ps.rcPaint;
+            IntersectClipRect(buffer, r.left, r.top, r.right, r.bottom);
+            draw(buffer, client);
             let _ = BitBlt(hdc, r.left, r.top, r.right - r.left, r.bottom - r.top,
                 Some(buffer), r.left, r.top, SRCCOPY);
             SelectObject(buffer, old);
@@ -255,19 +248,21 @@ unsafe fn draw(hdc: HDC, window_client: RECT, hwnd: HWND, pane: &Window) {
     let colors = pal();
     let client = pane.pane_client(hwnd);
     let view = pane.view.borrow();
-    let side = pane.paint_side();
     let filtering = !view.navigation.filter().is_empty();
-    let left = side.left(dpi);
+    let left = pane.pane_left();
     let is_right = pane.is_right();
     let layout = Layout::new(client, dpi, view.rows.len(), filtering, left, !is_right);
     let old_font = SelectObject(hdc, pane.font.get().into());
     SetBkMode(hdc, TRANSPARENT);
     fill(hdc, &window_client, colors.bg);
-    if let Some(column) = &side.column {
-        draw_column(hdc, column, dpi, layout.status_top);
+    if left > 0 {
+        let area = RECT { left: 0, top: 0, right: left, bottom: layout.status_top };
+        if RectVisible(hdc, &area).as_bool() {
+            draw_column(hdc, &pane.paint_column(), dpi, layout.status_top);
+        }
     }
     if !is_right {
-        draw_star(hdc, star_rect(left, dpi), dpi, side.star_on);
+        draw_star(hdc, star_rect(left, dpi), dpi, left > 0);
     }
     let border = if !is_right && pane.right_handle().is_invalid() {
         colors.border
@@ -303,7 +298,7 @@ unsafe fn draw(hdc: HDC, window_client: RECT, hwnd: HWND, pane: &Window) {
 unsafe fn draw_pocket(hdc: HDC, client: RECT, dpi: u32, pane: &Window) {
     let s = |px| scale(px, dpi);
     let c = pal();
-    let view = pane.pocket_view.borrow();
+    let mut view = pane.pocket_view.borrow_mut();
     super::pocket::with_items(|items| {
         let layout = Layout::pocket(client, dpi, items.len());
         let header = RECT { left: s(44), top: layout.header_top, right: layout.list_right, bottom: layout.rows_top };
@@ -359,9 +354,13 @@ unsafe fn draw_pocket(hdc: HDC, client: RECT, dpi: u32, pane: &Window) {
         }
         let _ = RestoreDC(hdc, saved);
         if pane.e2e {
-            let names = items.iter().map(|item| item.name()).collect::<Vec<_>>().join("|");
-            let missing = items.iter().filter(|item| item.missing).map(|item| item.name()).collect::<Vec<_>>().join("|");
-            super::diag::log(&format!("view: pocket rows={names} missing={missing}"));
+            let rows = RowsSnapshot::new(items, &view.selection, view.scroll.top());
+            if view.logged.as_ref() != Some(&rows) {
+                let names = items.iter().map(|item| item.name()).collect::<Vec<_>>().join("|");
+                let missing = items.iter().filter(|item| item.missing).map(|item| item.name()).collect::<Vec<_>>().join("|");
+                super::diag::log(&format!("view: pocket rows={names} missing={missing}"));
+                view.logged = Some(rows);
+            }
         }
     });
 }

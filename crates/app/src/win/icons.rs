@@ -24,9 +24,20 @@ thread_local! {
 }
 
 #[derive(Clone, Eq, Hash, PartialEq)]
-enum Kind {
+pub(super) enum Kind {
     Folder,
     Extension(OsString),
+}
+
+impl Kind {
+    pub(super) fn file(name: &OsStr) -> Self {
+        let extension = Path::new(name).extension().unwrap_or(OsStr::new(""));
+        Self::Extension(extension.to_ascii_lowercase())
+    }
+
+    pub(super) fn entry(entry: &Entry) -> Self {
+        if entry.attributes.directory { Self::Folder } else { Self::file(&entry.name) }
+    }
 }
 
 struct Icon(usize);
@@ -107,12 +118,14 @@ unsafe fn load_by_type(kind: &Kind) -> Option<Icon> {
     (result != 0 && !info.hIcon.is_invalid()).then(|| Icon(info.hIcon.0 as usize))
 }
 
-pub fn receive() -> bool {
+pub(super) fn receive() -> Vec<Kind> {
     ICONS.with_borrow_mut(|icons| {
-        let Some(icons) = icons else { return false };
-        let mut changed = false;
+        let Some(icons) = icons else { return Vec::new() };
+        let mut changed = Vec::new();
         for (kind, icon) in icons.results.try_iter() {
-            changed |= icon.is_some();
+            if icon.is_some() {
+                changed.push(kind.clone());
+            }
             icons.cache.insert(kind, icon);
         }
         changed
@@ -120,11 +133,7 @@ pub fn receive() -> bool {
 }
 
 pub unsafe fn draw(hdc: HDC, entry: &Entry, x: i32, y: i32, size: i32) {
-    if entry.attributes.directory {
-        draw_kind(hdc, Kind::Folder, x, y, size);
-    } else {
-        draw_file(hdc, &entry.name, x, y, size);
-    }
+    draw_kind(hdc, Kind::entry(entry), x, y, size);
 }
 
 /// フォルダーのアイコン. Favoritesの行はディスクを読まずに描く.
@@ -133,8 +142,7 @@ pub(super) unsafe fn draw_folder(hdc: HDC, x: i32, y: i32, size: i32) {
 }
 
 pub(super) unsafe fn draw_file(hdc: HDC, name: &OsStr, x: i32, y: i32, size: i32) {
-    let extension = Path::new(name).extension().unwrap_or(OsStr::new(""));
-    draw_kind(hdc, Kind::Extension(extension.to_ascii_lowercase()), x, y, size);
+    draw_kind(hdc, Kind::file(name), x, y, size);
 }
 
 unsafe fn draw_kind(hdc: HDC, kind: Kind, x: i32, y: i32, size: i32) {

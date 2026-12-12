@@ -5,6 +5,7 @@ use std::ffi::{OsStr, OsString};
 
 use crate::favorites::{display_name, parent_name};
 use crate::fileops::{case_key, join_path, split_path, PathPair};
+use crate::listing::Selection;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PocketItem {
@@ -41,6 +42,37 @@ impl PocketItem {
             text.push_str(" · folder");
         }
         text
+    }
+}
+
+/// ポケットを描く内容. 有無の確認に使う世代は画面に出ないので比べない.
+#[derive(Debug, Eq, PartialEq)]
+pub struct RowsSnapshot {
+    rows: Vec<DisplayedRow>,
+    top: usize,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct DisplayedRow {
+    path: OsString,
+    folder: bool,
+    origin: String,
+    moved: bool,
+    missing: bool,
+    selected: bool,
+}
+
+impl RowsSnapshot {
+    pub fn new(items: &[PocketItem], selection: &Selection, top: usize) -> Self {
+        let rows = items.iter().map(|item| DisplayedRow {
+            path: item.path.clone(),
+            folder: item.folder,
+            origin: item.origin.clone(),
+            moved: item.moved,
+            missing: item.missing,
+            selected: selection.contains(&item.path),
+        }).collect();
+        Self { rows, top }
     }
 }
 
@@ -228,6 +260,7 @@ fn key(path: &OsStr) -> OsString {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::listing::SelectionAction;
 
     fn file(path: &str) -> (OsString, bool) {
         (path.into(), false)
@@ -239,6 +272,43 @@ mod tests {
 
     fn pair(source: &str, destination: &str) -> PathPair {
         PathPair { source: source.into(), destination: destination.into() }
+    }
+
+    #[test]
+    fn pocket_rows_change_when_a_missing_marker_changes() {
+        let mut pocket = Pocket::default();
+        pocket.add([file("C:\\p1\\x.txt")]);
+        let selection = Selection::default();
+        let before = RowsSnapshot::new(pocket.items(), &selection, 0);
+        let revision = pocket.items()[0].revision;
+
+        pocket.record_checks(&HashMap::from([(revision, false)]));
+        assert_eq!(RowsSnapshot::new(pocket.items(), &selection, 0), before);
+
+        pocket.record_checks(&HashMap::from([(revision, true)]));
+        assert_ne!(RowsSnapshot::new(pocket.items(), &selection, 0), before);
+        pocket.record_checks(&HashMap::from([(revision, false)]));
+        assert_eq!(RowsSnapshot::new(pocket.items(), &selection, 0), before);
+    }
+
+    #[test]
+    fn pocket_rows_change_with_selection_scroll_moves_and_removals() {
+        let mut pocket = Pocket::default();
+        pocket.add([file("C:\\p1\\x.txt"), folder("C:\\p1\\sub")]);
+        let mut selection = Selection::default();
+        let before = RowsSnapshot::new(pocket.items(), &selection, 0);
+        selection.apply_by(pocket.items(), |item| &item.path, SelectionAction::Select(1));
+        let selected = RowsSnapshot::new(pocket.items(), &selection, 0);
+        assert_ne!(selected, before);
+        assert_ne!(RowsSnapshot::new(pocket.items(), &selection, 1), selected);
+        selection.apply_by(pocket.items(), |item| &item.path, SelectionAction::Select(1));
+        assert_eq!(RowsSnapshot::new(pocket.items(), &selection, 0), selected);
+
+        pocket.apply_moves(&[pair("C:\\p1\\x.txt", "C:\\p2\\x.txt")]);
+        let moved = RowsSnapshot::new(pocket.items(), &selection, 0);
+        assert_ne!(moved, selected);
+        pocket.remove(&[0]);
+        assert_ne!(RowsSnapshot::new(pocket.items(), &selection, 0), moved);
     }
 
     #[test]
