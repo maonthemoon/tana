@@ -1,6 +1,6 @@
 # 棚(Tana)の引き継ぎ
 
-最終更新: 2026-12-11. ファイルの一覧と決まりは`AGENTS.md`.
+最終更新: 2026-12-13. ファイルの一覧と決まりは`AGENTS.md`.
 
 ## 今の状態と次にやること
 
@@ -11,9 +11,9 @@
 - 3つ目の計画`tana-panes`(T1〜T7. 右の窓, ポケット, Favorites, 設定の画面, 簡易な中身, hikidashiからの`--pocket`, 日本語入力の`ime_inline.rs`)は2026-12-12に済み, `main`に入れた(e0cf1b9). 全部をまとめたe2eは全ケース合格. e2eのケース11は, Actionsのマシンでは300件を置くのに385msかかって知らせが分かれるため, 「全部一覧に出る」を確かめる形に変え, 読み直しの判断は単体テストにした. 指摘ごとの判断は`.codex-loop/decisions.md`.
 - 次: (1)READMEとマニュアルを書く(まだない. 全部の機能と, hikidashiのスクリプトで`Tana.exe --pocket`を呼ぶ例. スキル`readable-writing`). (2)`tools/build-exe.sh`で`bin/Tana.exe`を作ってcommitする. (3)実機の確認のページを作り, 会社PCに渡す(AGENTS.mdの「実機での確認」).
 - 実機で見ること(上の確認のページに入れる): 名前の変更の欄の見た目(T5でCommon Controls v6のmanifestを入れた. パスの欄はe2eの画像で変わっていない), 設定の画面のBoxの区分で説明`Empty = found automatically`が途中で切れること, 下の「会社PCで確かめていないこと」.
-- hikidashiの直しで棚に入れていないもの(`tools/check-hikidashi.sh`): `ime_inline.rs`の後の直し3件(77d7178, ba00a49, 2b94e5b. 変換中のカーソルの位置, 確かめ用のログ, 日本語入力の小窓がまだ出た件. K123)は, 棚にも入れるかを中身を見て決める. `hikidashi-core`の`main`のbd120fb(ChatGPTの書きかけを消す. K125)は棚に関係しないが, 取り込みは`cargo update -p hikidashi-core`の時にまとめて行う.
+- hikidashiの直しは2026-12-13に全部見た(`ime_inline.rs`の3件は棚に入っていたので印だけ進め, `hikidashi-core`はbd120fbまで取り込んだ).
 - 会社PCで確かめていないこと(全部作った後に見る. F82): 本物のBoxとネットワークドライブ, 一覧を出す速さ, 日本語入力, Boxが出す変更の知らせの量(F93).
 
 ## 回答待ち
 
-- `Ctrl+Z`の範囲: 3つ目の計画のループで, `Ctrl+Z`は「フォーカスのある欄(左か右)で行った操作のうち最新のもの」を戻す形になった(`.codex-loop/decisions.md`のT3のR2). 2つ目の計画では「どの窓で押しても, アプリ全体の最新の操作を戻す」(F61の作り)だった. このままにするか, アプリ全体に戻すかをユーザーに聞いている.
+なし.

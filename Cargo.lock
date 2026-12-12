@@ -126,8 +126,8 @@ dependencies = [
 
 [[package]]
 name = "hikidashi-core"
-version = "0.2.39"
-source = "git+https://github.com/maonthemoon/hikidashi?branch=main#9268503b5373f8bee29f85f145398609538a4ba1"
+version = "0.2.43"
+source = "git+https://github.com/maonthemoon/hikidashi?branch=main#135ed31590ac4a43030a249ed5cdfea4bd61e899"
 dependencies = [
  "rusqlite",
  "serde",
