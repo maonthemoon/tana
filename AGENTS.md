@@ -11,12 +11,15 @@ Windows向けの軽いファイルマネージャー. hikidashi(`maonthemoon/hik
 
 | ファイル | 中身 |
 |---|---|
+| `HISTORY.md` | `HANDOFF.md`から移した済んだ経緯 |
 | `設計.md` | 何を作るか, 窓と操作, 確かめていないこと |
 | `決定事項.md` | 決めたこと(F1〜) |
 | `tools/check-hikidashi.sh`, `tools/hikidashi-upstream.tsv` | hikidashiから写したファイルの台帳と, 写した後のhikidashiの直しを出すスクリプト(F81) |
 | `rustyfiles調査.md` | Rust製のファイルマネージャーrustyfiles(MIT)のうち, 棚で写せる, 真似できる部分 |
 | `会話の記録.md` | 設計の壁打ち(hikidashiのセッションで行った分)から棚の部分だけを抜き出したもの. 決定の元になったユーザーの使い方と考え |
 | `渡しの構想メモ.md` | ユーザーが別に壁打ちした元の構想(渡し). 一部は`設計.md`で置き換わった |
+| `README.md`, `docs/manual.md` | 使う人向けの文書(できること, 入れ方, 操作の全部). 機能や動きを変えたら同じ作業で直す |
+| `check-src/index.html`, `tools/build-check.sh` | 実機の確認のページの元と, 1ファイルにするスクリプト(`out/check.html`). 確認(最新) https://claude.ai/artifact/3AwPkxtUqcL6qtsV1sD5M2 (slug `11957de2-fa4b-4978-a145-463708f4cb19`)をいつも出し直す. 作りはhikidashiの確認のページを写した |
 | `mock-src/index.html` | 窓の形. https://claude.ai/artifact/2kVhbukWWGj7Tpe7JG3teZ (slug `0e2bcecb-8d85-408c-9f75-b7f29d0b038e`) |
 | `mock-src/collect.html` | 集める, 送る(F14, F15). https://claude.ai/artifact/5Q57KTRhhcVmfQ15vJY8Mk (slug `239d318d-db2a-4b13-a2cf-d91d24922fb7`) |
 | `mock-src/pocket.html` | ポケット(F20, F21). https://claude.ai/artifact/DarpukgFY5Jkz8Pd2i8JeZ (slug `65e7ea2a-6a21-4d81-bf42-3aff2aeb192e`) |
@@ -39,7 +42,7 @@ Windows向けの軽いファイルマネージャー. hikidashi(`maonthemoon/hik
 
 ## 実装(hikidashiと同じ)
 
-- ワークスペースは`crates/core`(`tana-core`. Windowsに依存しない部分)と`crates/app`(`tana`. Win32). テストは`cargo test -p tana-core`, Windows向けのビルドは`cargo build --target x86_64-pc-windows-gnu -p tana`(`PATH=$HOME/.cargo/bin:$PATH`). 配る形のexeは`tools/build-exe.sh`(`out/Tana.exe`と`out/SKK-JISYO.L`).
+- ワークスペースは`crates/core`(`tana-core`. Windowsに依存しない部分)と`crates/app`(`tana`. Win32). テストは`cargo test -p tana-core`, Windows向けのビルドは`cargo build --target x86_64-pc-windows-gnu -p tana`(`PATH=$HOME/.cargo/bin:$PATH`). 配る形のexeは`tools/build-exe.sh`(`out/Tana.exe`と`out/SKK-JISYO.L`). 会社PCに渡すときは, その2つを`bin/`に写してcommitする(辞書は`Tana.exe`の隣から読む).
 - e2eは`tests/e2e/e2e.ps1`と`.github/workflows/e2e.yml`. 作業ブランチ`wip/<内容>`をこのリポジトリにpushし, `gh workflow run e2e.yml -R maonthemoon/tana -f ref=wip/<内容> [-f cases=2,5,14]`で動かす. e2eで一覧の中身を見るため, 環境変数`TANA_E2E=1`のときだけログに`view:`の行を出す. ログは`%LOCALAPPDATA%\Tana\tana.log`.
 - Win32に長さ0のスライスを渡さない(`DrawTextW`などに空の文字を渡すと, USER32の中で不正なアクセスになって落ちる. 2026-12-11にT4で起きた. hikidashiの`draw_text`は空なら戻る形で, 写すときにそれが落ちていた). hikidashiから写すときは, こうした守りの行を消さない.
 - codex-loopの計画で依存を足す作業は, Codexがネットにつながらず取ってこられないので, `setup`か作業の前に`cargo fetch`する(T6で止まった).
@@ -51,7 +54,7 @@ Windows向けの軽いファイルマネージャー. hikidashi(`maonthemoon/hik
 - 画面のデザインはhikidashi, wakudoriと同じ`anthropic-html`のライトテーマ. hikidashiの`crates/app`(Rust)とwakudori(C#)のコードは, 考え方や色の値を流用してよい(同じ作者, MIT).
 - 実装は, 2つ以上の作業に分かれる大きさならcodex-loopを使うかを一言で提案する(モックと選んだ案を計画に入れる). 小さな直しは自分で行う.
 - キーや画面の動きを変えたら, Actionsのe2e(スキル`windows-e2e`)に確認を足す. e2eで確かめたことと, 実機でしか確かめられないこと(会社PCの本物のフォルダー, Box, ネットワークドライブ, 速さ, 日本語入力, TeamsとOutlookへのドラッグ, 会社PCの制限)は分けて報告する.
-- 実機での確認は, e2eが通ってから会社PCで行う. 渡すたびに確認のページを作り, 実機でしか分からないことだけを入れる(テストとe2eで確かめたことは初めに1行でまとめる). 一度OKになった項目は入れない.
+- 実機での確認は, e2eが通ってから会社PCで行う. 渡すたびに確認のページ(`check-src/index.html`の`AREAS`を直し, `tools/build-check.sh`で作って, 上の表の確認(最新)に出し直す)を作り, 実機でしか分からないことだけを入れる(テストとe2eで確かめたことは初めに1行でまとめる). 一度OKになった項目は入れない.
 - リリースの初めに, 前のリリースからの変更点がREADMEとマニュアルに書かれているかを確かめ, なければ書く.
 - 人に配るまでは, このリポジトリだけで作る(F48). 作業ブランチもe2eもこのリポジトリに置く. このリポジトリは2026-12-11から公開なので, Actionsの枠は気にしなくてよい(F77). 会社PCはWindowsのgitでこのリポジトリをcloneし, `bin/Tana.exe`を`git pull`で受け取る(F84). 会社の人に配るときに, hikidashiと同じく`tana`(ソース, exe, README)と`tana-dev`(開発用の文書)に分け, ここを書き直す.
 - クレートは`決定事項.md`のF83とF96のもの. それ以外を足すときは, 足す前にユーザーに確認する.

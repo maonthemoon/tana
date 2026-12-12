@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>棚の確認(最新) · 初めての版</title>
+  <meta name="claude:search" content="Windows向けファイルマネージャー棚の実機確認チェックリスト. 会社PCの本物のBox, ネットワークドライブ, 日本語入力, 速さ, 右クリックのWindowsの項目, ドラッグを項目ごとにOK, NG, 気になる, 試せないで記録する. 結果はまとめてコピーできる.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700&family=Noto+Serif+JP:wght@500;600;700&family=Noto+Sans+Mono:wght@400;700&display=swap">
+  <link rel="stylesheet" href="base.css">
+  <script src="theme.js"></script>
+  <style>
+    /* 配置: 上に始め方 → 区分ごとに行を並べる(押さなければOK) → 下にいつも見える帯と結果 */
+    .read { max-width: var(--reading-max); }
+    .prep { margin: 0; padding-left: 1.4em; display: grid; gap: var(--space-8); }
+    .area { margin-top: var(--section-sm); }
+    .area__head { display: flex; flex-wrap: wrap; gap: var(--space-8) var(--space-16); align-items: center; justify-content: space-between; }
+    .area__head h2 { margin: 0; }
+    .area > p { margin: var(--space-8) 0 0; color: var(--text-secondary); font-size: var(--fs-body-sm); }
+    .items { list-style: none; margin: var(--space-16) 0 0; padding: 0; border-top: 1px solid var(--border-faint); }
+    .item { display: grid; grid-template-columns: 3em minmax(0, 1fr) auto; gap: var(--space-4) var(--space-12); padding: var(--space-16) var(--space-8); border-bottom: 1px solid var(--border-faint); }
+    .item[data-r="ng"] { background: color-mix(in srgb, var(--danger) 10%, var(--bg)); }
+    .item[data-r="hm"], .item[data-r="skip"] { background: var(--bg-muted); }
+    .area[data-unseen="1"] .items { opacity: 0.5; }
+    .no { color: var(--text-tertiary); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; padding-top: 0.25em; }
+    .do { margin: 0; font-weight: 600; line-height: var(--lh-ui); }
+    .want { margin: var(--space-4) 0 0; color: var(--text-secondary); font-size: var(--fs-body-sm); line-height: var(--lh-ui); }
+    .want b { color: var(--text); font-weight: 600; }
+    .res { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: start; }
+    .chip, .cp { font: inherit; font-size: var(--fs-caption); cursor: pointer; border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: var(--radius-xs); white-space: nowrap; }
+    .chip { padding: 0.4em 0.9em; }
+    .cp { padding: 0.1em 0.7em; margin-inline: 0.3em; font-weight: 400; }
+    .chip:focus-visible, .cp:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    .chip[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+    .chip[data-v="ng"][aria-pressed="true"] { background: var(--danger); border-color: var(--danger); color: var(--gray-000, var(--bg)); }
+    .note { grid-column: 2 / -1; }
+    .sample { margin: var(--space-8) 0 0; white-space: pre-line; padding: var(--space-8) var(--space-12); background: var(--bg-muted); border-radius: var(--radius-xs); font-weight: 400; }
+    .bits { display: block; overflow-x: auto; white-space: nowrap; }
+    .summary { margin-top: var(--section-sm); display: grid; gap: var(--space-16); }
+    .summary h2, .summary p { margin: 0; }
+    .summary pre { margin: 0; white-space: pre-wrap; }
+    .dock { position: sticky; bottom: 0; z-index: 5; margin-top: var(--space-32); padding: var(--space-12) 0 calc(var(--space-12) + env(safe-area-inset-bottom, 0px)); background: var(--bg); border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: var(--space-8) var(--space-16); align-items: center; justify-content: space-between; }
+    .dock span { font-size: var(--fs-body-sm); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+    @media (max-width: 720px) {
+      .item { grid-template-columns: 2.4em minmax(0, 1fr); }
+      .res, .note { grid-column: 2; }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container site-header__inner">
+      <span class="brand">Tana</span>
+      <nav class="site-nav"><button class="theme-toggle" type="button" data-theme-toggle aria-label="テーマを切り替える">☾</button></nav>
+    </div>
+  </header>
+
+  <main class="container" style="padding-block: var(--space-48) var(--space-32)">
+    <header class="stack read" style="--stack: var(--space-16)">
+      <p class="eyebrow">棚の確認(最新) · 初めての版</p>
+      <h1>棚を会社PCの本物のフォルダーで使えるか</h1>
+      <p class="lead"><strong>書いてあるとおりなら, 何も押さずに次へ進んでください.</strong> 違ったときだけ「NG」, 動くけれど引っかかるときは「気になる」を押すと, メモの欄が出ます. 時間がなくて飛ばした区分は「この区分は見ていない」を押してください. 最後に「結果をコピー」の中身をチャットに貼ってください.</p>
+      <ul class="prep">
+        <li>このページは, 棚を渡すたびに出し直します. OKになった項目は外し, まだの項目は残します. 区分の見出しの括弧は, どの決定の確認かです.</li>
+        <li>入れ方: PowerShellで次を打つと, ユーザーフォルダーの<code>tana</code>に入ります. ログインは要りません. 更新は, 棚をトレイのアイコンの右クリックの<code>Exit</code>で止めてから, そのフォルダーで<code>git pull</code>します.<span class="sample bits" data-cmd="clone"></span></li>
+        <li>起動は<code>Win+R</code>に<code>%USERPROFILE%\tana\bin\Tana.exe</code>を貼ります. 設定は<code>%APPDATA%\Tana\config.toml</code>, ログは<code>%LOCALAPPDATA%\Tana\tana.log</code>です. NGのときは, ログの最後の数十行もメモに貼ってください(会社のフォルダー名が入っていれば消してから). 操作は<a href="https://github.com/maonthemoon/tana/blob/main/docs/manual.md">マニュアル</a>にあります.</li>
+        <li>一覧, 絞り込み, 並べ替え, コピー, 移動, 同じ名前の画面, 元に戻す, ポケット, 右の窓, Favorites, 設定の画面, 普通のファイルの簡易な中身, <code>--pocket</code>は, GitHub ActionsのWindowsで確かめました. このページには, 会社PCでしか分からないことだけを入れています.</li>
+      </ul>
+    </header>
+
+    <div id="areas"></div>
+
+    <section class="summary" aria-labelledby="hs">
+      <h2 id="hs">結果</h2>
+      <pre id="out"></pre>
+    </section>
+    <div class="dock"><span id="status" aria-live="polite"></span><button class="btn btn--accent btn--sm" type="button" id="copy">結果をコピー</button></div>
+  </main>
+
+  <script>
+    (function () {
+      function esc(t) { return t.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/\n/g, "&#10;"); }
+      function cp(t, label) { return '<button type="button" class="cp" data-t="' + esc(t) + '">' + (label || "コピー") + "</button>"; }
+      function c(t) { return "<code>" + esc(t) + "</code>" + cp(t); }
+      // [番号, やること, こうなればOK]
+      var AREAS = [
+        ["起動(F84)", "会社PCの制限で止められないかを見ます.", [
+          ["S1", "上の入れ方でcloneし, <kbd>Win+R</kbd>に" + c("%USERPROFILE%\\tana\\bin\\Tana.exe") + "を貼って<kbd>Enter</kbd>", "警告やブロックの画面が出ずに窓が開く. ダウンロードのフォルダーが出て, 左にFavoritesの欄がある. タスクトレイに棚のアイコンが出る. 警告が出たら, その文をメモに書く"],
+          ["S2", "設定の画面(トレイのアイコンを右クリックして<code>Settings</code>)の<code>General</code>で<code>Start with Windows</code>をオンにし, 次にPCを起動したときにトレイを見る", "棚のアイコンがトレイにある(窓は開かない). 再起動するまで見られなければ, 次の確認に回してよい"]
+        ]],
+        ["見た目", "Actionsの画像では確かめられなかった, 会社PCの画面での見た目です.", [
+          ["V1", "一覧でファイルを選んで<kbd>F2</kbd>", "名前の欄がその行の位置に出る. 枠が二重になる, 字が欠ける, 古いWindowsのような見た目になる, がない. <kbd>Esc</kbd>で元に戻る"],
+          ["V2", "設定の画面の<code>Box</code>を開く. 次に<code>General</code>の<code>Language</code>を日本語にして, もう一度<code>Box</code>を開く", "欄の下の説明(英語は<code>Empty = found automatically</code>)が最後まで見え, 途中で切れていない. こちらでは切れる見込みなので, 切れていたらNG"]
+        ]],
+        ["日本語入力(F106)", "変換中の文字を欄の中に描く作りにしました(hikidashiのK123と同じ). 会社PCの日本語入力で見ます.", [
+          ["J1", "パスの欄を押し, 日本語入力をオンにして" + c("みつもり") + "と打ち, 変換して候補を出す", "変換中の文字が欄の中に下線付きで出て, 欄の外に別の小さな窓が出ない. 候補の一覧は文字のすぐ下に出る. 確定すると欄に入る"],
+          ["J2", "一覧で<kbd>a</kbd>を打って絞り込みの欄を出し, 欄の文字を消してから, 日本語入力で同じように打って確定する", "J1と同じ. 確定した文字で一覧が絞り込まれる"],
+          ["J3", "ファイルを選んで<kbd>F2</kbd>, 日本語入力で名前の後ろに文字を足し, 変換を<kbd>Enter</kbd>で確定し, もう一度<kbd>Enter</kbd>", "1回目の<kbd>Enter</kbd>は変換の確定だけで, 名前はまだ変わらない. 2回目で名前が変わる. 試したら<kbd>Ctrl+Z</kbd>で戻す"],
+          ["J4", "日本語の名前のファイルが多いフォルダーで, 名前の一部をローマ字で打つ(例: 「見積」なら" + c("mitsu") + ")", "漢字やかなの名前のファイルが残る(辞書を読めている)"]
+        ]],
+        ["速さ(F51, F42, F6)", "エクスプローラーと比べて遅いと感じたら, 「気になる」で何秒くらいかをメモに書いてください.", [
+          ["P1", "ファイルが多い, よく使うフォルダーを, 棚(パスの欄に貼って<kbd>Enter</kbd>)とエクスプローラーの両方で開く", "棚の一覧が, エクスプローラーと同じか速く出る"],
+          ["P2", "ExcelのファイルとPDFを, 棚で選んで<kbd>Enter</kbd>", "エクスプローラーのダブルクリックと同じくらいで開く"],
+          ["P3", "Excel, PowerPoint, PDF, 画像を1つずつ選んで<kbd>Space</kbd>. 開いたまま<kbd>↓</kbd>で次のファイルへ, Excelでは<kbd>→</kbd>で次のシートへ", "どれも1秒くらいで中身が出る. 中身が会社のファイルでも崩れていない(Excelは数が書式なしで出るのは想定どおり)"],
+          ["P4", "ファイルを右クリック", "エクスプローラーより早くメニューが出る"]
+        ]],
+        ["Box(F52, F53, F71, F97)", "Box Driveにサインインした状態で始めます.", [
+          ["B1", "ファイルが多いBoxのフォルダーを開く", "名前がすぐ出て, 更新日時と大きさが後から埋まる. 埋まる間も, スクロールや絞り込みができる"],
+          ["B2", "Box Driveをタスクトレイから終了し, 棚でBoxのフォルダーを開く(終わったらBox Driveを起動し直す)", "すぐ<code>Box is offline</code>と出て, 窓が固まらない"],
+          ["B3", "Boxのフォルダーに試しのファイルを作り(エクスプローラーでよい), 棚で選んで<kbd>Del</kbd>", "ごみ箱へ移る. <code>No Recycle Bin on this drive · nothing was deleted</code>と出たら, NGではなく「気になる」でそのまま書く(Boxにごみ箱があるかを調べる項目)"],
+          ["B4", "Boxのオンライン専用のファイル(雲の印のもの)を選んで<kbd>Space</kbd>", "中身は出ず, オンライン専用で開くとダウンロードが始まる旨と<kbd>Enter</kbd>で開けることが出る. <kbd>Space</kbd>を押しただけではダウンロードが始まらない(雲の印のまま)"],
+          ["B5", "共有フォルダーで, ほかの人が一度にたくさんファイルを足したとき(機会があれば)", "棚の一覧が固まらず, 足されたファイルが全部出る. 機会がなければ「試せない」"]
+        ]],
+        ["ネットワークドライブ(F36)", "", [
+          ["N1", "ふだん使うネットワークドライブ(割り当てたドライブか<code>\\\\server\\...</code>)のフォルダーを開く", "一覧が出る. エクスプローラーより遅くない"],
+          ["N2", "パスの欄に" + c("\\\\tana-check-unreachable\\share") + "を貼って<kbd>Enter</kbd>", "数秒以内に「接続できません」の旨が出て, その間も窓を動かせる"],
+          ["N3", "VPNを切るなどでつながらない状態のとき, 割り当てたドライブを棚で開く(機会があれば)", "N2と同じ. 機会がなければ「試せない」"]
+        ]],
+        ["右クリックのWindowsの項目(F44, F75, F101)", "", [
+          ["R1", "設定の画面の<code>Right-click</code>で<code>Add…</code>を押し, 見本にExcelのファイルを選ぶ", "そのファイルをエクスプローラーで右クリックしたときのWindowsの項目が並び, 秘密度ラベルの項目と自作のソフトの項目がある. チェックを付けて足せる"],
+          ["R2", "棚でExcelのファイルを右クリックし, R1で足した秘密度ラベルの項目を選ぶ", "エクスプローラーで選んだときと同じ画面が出て, ラベルを選べる(試しのファイルで)"]
+        ]],
+        ["暗号化されたファイル(F69)", "", [
+          ["E1", "秘密度ラベルで暗号化されたファイルを選んで<kbd>Space</kbd>, 続けて<kbd>Enter</kbd>", "中身は出ず, 出せない理由と<kbd>Enter</kbd>で開けることが出る. <kbd>Enter</kbd>でExcelなどが開く"]
+        ]],
+        ["ドラッグ(F7)", "", [
+          ["D1", "Outlookで新しいメールを開き, 棚の一覧からファイルをメールの本文へドラッグする(送らずに閉じる)", "添付される"],
+          ["D2", "新しいTeamsのチャットの入力欄へ, 棚からファイルをドラッグする(送らずに消す)", "添付される"],
+          ["D3", "エクスプローラーから棚の一覧へ, 別のドライブのファイルをドラッグする", "コピーされる. 試したら<kbd>Ctrl+Z</kbd>で戻す"]
+        ]],
+        ["hikidashiから開く(F23)", "今のhikidashi(v0.2)の<code>[[open_with]]</code>を使います.", [
+          ["H1", "hikidashiの設定ファイルに" + cp("[[open_with]]\nname = \"Tana\"\nexe = '%USERPROFILE%\\tana\\bin\\Tana.exe'", "足す設定をコピー") + "を足す(<code>exe</code>は<code>%USERPROFILE%</code>を実際のパスに直す). hikidashiでフォルダーの行の<kbd>→</kbd>の「別のアプリで開く」から<code>Tana</code>を選ぶ", "棚の新しい窓で, そのフォルダーが開く. 開いていた棚の窓はそのまま残る"]
+        ]]
+      ];
+      var V = { ng: "NG", hm: "気になる", skip: "試せない" };
+      var KEY = "tana-check1", state = {};
+      try { var saved = JSON.parse(localStorage.getItem(KEY) || "null"); if (saved && typeof saved === "object") state = saved; } catch (e) {}
+      function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+
+      var html = "";
+      AREAS.forEach(function (a, ai) {
+        html += '<section class="area" data-area="' + ai + '" aria-labelledby="a' + ai + '"><div class="area__head"><h2 id="a' + ai + '">' + a[0] + '</h2><button type="button" class="chip" data-unseen aria-pressed="false">この区分は見ていない</button></div>' + (a[1] ? '<p class="read">' + a[1] + "</p>" : "") + '<ol class="items">';
+        a[2].forEach(function (it) {
+          html += '<li class="item" data-id="' + it[0] + '"><span class="no">' + it[0] + '</span><div><div class="do">' + it[1] + '</div><p class="want">' + it[2] + '</p></div><div class="res">' +
+            Object.keys(V).map(function (v) { return '<button type="button" class="chip" data-v="' + v + '" aria-pressed="false">' + V[v] + "</button>"; }).join("") +
+            '</div><input class="input note" type="text" id="note-' + it[0] + '" placeholder="何が起きたか(一言でOK)" aria-label="' + it[0] + 'のメモ" hidden></li>';
+        });
+        html += "</ol></section>";
+      });
+      document.getElementById("areas").innerHTML = html;
+      var CMD = {
+        clone: "git clone https://github.com/maonthemoon/tana.git \"$env:USERPROFILE\\tana\""
+      };
+      document.querySelectorAll("[data-cmd]").forEach(function (el) { el.innerHTML = c(CMD[el.dataset.cmd]); });
+
+      function tally() {
+        var r = { ok: 0, ng: 0, hm: 0, skip: 0, unseen: 0, total: 0, lines: [], areas: [] };
+        AREAS.forEach(function (a, ai) {
+          var un = !!state["area" + ai], n = 0;
+          a[2].forEach(function (it) {
+            var s = state[it[0]] || {};
+            r.total++;
+            if (s.v) { r[s.v]++; r.lines.push(it[0] + " " + V[s.v] + (s.note ? ": " + s.note : "")); }
+            else if (un) { r.unseen++; n++; }
+            else r.ok++;
+          });
+          if (un && n) r.areas.push(a[0] + "(" + n + "件)");
+        });
+        return r;
+      }
+      function summary() {
+        var r = tally();
+        var out = ["【棚の確認(最新) 初めての版】OK " + r.ok + " / NG " + r.ng + " / 気になる " + r.hm + " / 試せない " + r.skip + " / 見ていない " + r.unseen + "(全" + r.total + "件)"];
+        if (r.areas.length) out.push("見ていない: " + r.areas.join(", "));
+        return out.concat(r.lines).join("\n");
+      }
+      function text() {
+        var r = tally();
+        document.getElementById("out").textContent = summary();
+        document.getElementById("status").textContent = "NG " + r.ng + " · 気になる " + r.hm + " · 試せない " + r.skip + " · 見ていない " + r.unseen + " · 残り" + r.ok + "件はOK";
+      }
+      function render() {
+        document.querySelectorAll(".area").forEach(function (s) {
+          var un = !!state["area" + s.dataset.area];
+          s.dataset.unseen = un ? "1" : "";
+          s.querySelector("[data-unseen].chip").setAttribute("aria-pressed", String(un));
+        });
+        document.querySelectorAll(".item").forEach(function (li) {
+          var s = state[li.dataset.id] || {}, inp = li.querySelector("input");
+          li.dataset.r = s.v || "";
+          li.querySelectorAll(".chip").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.v === s.v)); });
+          inp.hidden = !s.v;
+          if (document.activeElement !== inp) inp.value = s.note || "";
+        });
+        text();
+      }
+      document.addEventListener("click", function (e) {
+        var b = e.target.closest(".cp");
+        if (b) {
+          var label = b.dataset.label || (b.dataset.label = b.textContent);
+          var show = function (t) { b.textContent = t; setTimeout(function () { b.textContent = label; }, 1500); };
+          try { navigator.clipboard.writeText(b.dataset.t).then(function () { show("コピーしました"); }, function () { show("コピーできません"); }); } catch (err) { show("コピーできません"); }
+          return;
+        }
+        b = e.target.closest(".chip");
+        if (!b) return;
+        if (b.dataset.v) {
+          var li = b.closest(".item"), s = state[li.dataset.id] || (state[li.dataset.id] = {});
+          s.v = s.v === b.dataset.v ? "" : b.dataset.v;
+          save(); render();
+          if (s.v) li.querySelector("input").focus();
+        } else {
+          var k = "area" + b.closest(".area").dataset.area;
+          state[k] = !state[k];
+          save(); render();
+        }
+      });
+      document.addEventListener("input", function (e) {
+        if (!e.target.matches(".note")) return;
+        var id = e.target.closest(".item").dataset.id;
+        (state[id] || (state[id] = {})).note = e.target.value;
+        save(); text();
+      });
+      document.getElementById("copy").addEventListener("click", function () {
+        var st = document.getElementById("status");
+        function fallback() {
+          var rg = document.createRange(); rg.selectNodeContents(document.getElementById("out"));
+          var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(rg);
+          st.textContent = "結果を選択しました. コピーしてください";
+        }
+        try { navigator.clipboard.writeText(summary()).then(function () { st.textContent = "コピーしました. チャットに貼ってください"; }, fallback); } catch (err) { fallback(); }
+      });
+      render();
+    })();
+  </script>
+</body>
+</html>
