@@ -15,6 +15,7 @@ pub mod network;
 pub mod panes;
 pub mod placement;
 pub mod pocket;
+pub mod preview;
 
 #[cfg(test)]
 mod tests {

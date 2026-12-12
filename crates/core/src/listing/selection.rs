@@ -2,7 +2,7 @@
 
 use super::Entry;
 use std::borrow::Borrow;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,14 +19,39 @@ pub enum SelectionAction {
 
 #[derive(Default)]
 pub struct Selection {
-    names: HashSet<OsString>,
+    names: HashMap<OsString, usize>,
+    next_order: usize,
     anchor: Option<OsString>,
     focus: Option<OsString>,
 }
 
 impl Selection {
     pub fn contains(&self, name: &OsStr) -> bool {
-        self.names.contains(name)
+        self.names.contains_key(name)
+    }
+
+    /// 複数を選んだときに, 今も選んでいる行のうち最初に選んだもの.
+    pub fn first_selected(&self) -> Option<&OsStr> {
+        self.names.iter().min_by_key(|(_, order)| *order).map(|(name, _)| name.as_os_str())
+    }
+
+    fn insert(&mut self, name: &OsStr) {
+        if !self.names.contains_key(name) {
+            self.names.insert(name.to_os_string(), self.next_order);
+            self.next_order += 1;
+        }
+    }
+
+    fn replace_in_order<T>(&mut self, rows: &[T], key: impl Fn(&T) -> &OsStr) {
+        let mut previous = std::mem::take(&mut self.names);
+        for row in rows {
+            let name = key(row);
+            if let Some((name, order)) = previous.remove_entry(name) {
+                self.names.insert(name, order);
+            } else {
+                self.insert(name);
+            }
+        }
     }
 
     pub fn focused(&self) -> Option<&OsStr> {
@@ -48,7 +73,7 @@ impl Selection {
 
     /// 並べ替えや読み直しのあとに, なくなった名前だけを外す.
     pub fn retain(&mut self, exists: impl Fn(&OsStr) -> bool) {
-        self.names.retain(|name| exists(name));
+        self.names.retain(|name, _| exists(name));
         if self.anchor.as_deref().is_some_and(|name| !exists(name)) {
             self.anchor = None;
         }
@@ -80,8 +105,8 @@ impl Selection {
             SelectionAction::ExtendTo(index) => (index, true),
             SelectionAction::Toggle(index) => {
                 if let Some(name) = rows.get(index).map(&key) {
-                    if !self.names.remove(name) {
-                        self.names.insert(name.to_os_string());
+                    if self.names.remove(name).is_none() {
+                        self.insert(name);
                     }
                     self.anchor = Some(name.to_os_string());
                     self.focus = Some(name.to_os_string());
@@ -93,11 +118,11 @@ impl Selection {
             SelectionAction::Home => (0, false),
             SelectionAction::End => (last, false),
             SelectionAction::All => {
-                self.names = rows.iter().map(|row| key(row).to_os_string()).collect();
                 if focus().is_none() {
                     self.anchor = Some(key(&rows[0]).to_os_string());
                     self.focus = self.anchor.clone();
                 }
+                self.replace_in_order(rows, key);
                 return;
             }
         };
@@ -111,10 +136,14 @@ impl Selection {
         };
         self.anchor = Some(key(&rows[anchor]).to_os_string());
         self.focus = Some(name.to_os_string());
-        self.names = rows[anchor.min(index)..=anchor.max(index)]
-            .iter()
-            .map(|row| key(row).to_os_string())
-            .collect();
+        let range = anchor.min(index)..=anchor.max(index);
+        if extend {
+            self.replace_in_order(&rows[range], key);
+        } else {
+            self.names.clear();
+            self.next_order = 0;
+            self.insert(name);
+        }
     }
 }
 

@@ -62,7 +62,7 @@ impl Entry {
     }
 }
 
-pub(crate) fn size_text(size: u64) -> String {
+pub fn size_text(size: u64) -> String {
     const KIB: u128 = 1024;
     let bytes = u128::from(size);
     if bytes < KIB * KIB {

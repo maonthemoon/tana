@@ -2166,4 +2166,253 @@ Invoke-Case "29 設定" {
     })
 } $reset
 
+function New-PreviewPdf([string]$Path) {
+    $pages = foreach ($n in 1, 2) {
+        $line = "BT /F1 20 Tf 36 180 Td (Preview page $n) Tj ET`n"
+        "<< /Length $($line.Length) >>`nstream`n${line}endstream"
+    }
+    $objects = @(
+        '<< /Type /Catalog /Pages 2 0 R >>'
+        '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 360 240] /Resources << /Font << /F1 7 0 R >> >> >>'
+        '<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>'
+        '<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>'
+        $pages[0]
+        $pages[1]
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
+    )
+    # ASCIIとLFだけを使うので, 文字数がxrefに書くバイト位置と一致する.
+    $pdf = [Text.StringBuilder]::new("%PDF-1.4`n")
+    $offsets = for ($i = 0; $i -lt $objects.Count; $i++) {
+        $pdf.Length
+        [void]$pdf.Append("$($i + 1) 0 obj`n$($objects[$i])`nendobj`n")
+    }
+    $xref = $pdf.Length
+    $size = $objects.Count + 1
+    [void]$pdf.Append("xref`n0 $size`n0000000000 65535 f `n")
+    foreach ($offset in $offsets) {
+        [void]$pdf.Append(("{0:D10} 00000 n `n" -f $offset))
+    }
+    [void]$pdf.Append("trailer`n<< /Size $size /Root 1 0 R >>`nstartxref`n$xref`n%%EOF`n")
+    [IO.File]::WriteAllText($Path, $pdf.ToString(), [Text.Encoding]::ASCII)
+}
+
+function New-PreviewWorkbook([string]$Path) {
+    $entries = @{
+        '[Content_Types].xml' = @'
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>
+'@
+        '_rels/.rels' = @'
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>
+'@
+        'xl/workbook.xml' = @'
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+          xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="見積" sheetId="1" r:id="rId1"/>
+    <sheet name="内訳" sheetId="2" r:id="rId2"/>
+  </sheets>
+</workbook>
+'@
+        'xl/_rels/workbook.xml.rels' = @'
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+</Relationships>
+'@
+        'xl/worksheets/sheet1.xml' = @'
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1"><c r="A1" t="inlineStr"><is><t>品名</t></is></c></row>
+    <row r="2"><c r="B2"><v>2</v></c></row>
+  </sheetData>
+</worksheet>
+'@
+        'xl/worksheets/sheet2.xml' = @'
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1"><c r="A1" t="inlineStr"><is><t>内訳</t></is></c></row>
+  </sheetData>
+</worksheet>
+'@
+    }
+    $zip = [IO.Compression.ZipFile]::Open($Path, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($entry in $entries.GetEnumerator()) {
+            $writer = [IO.StreamWriter]::new($zip.CreateEntry($entry.Key).Open())
+            try { $writer.Write($entry.Value) } finally { $writer.Dispose() }
+        }
+    } finally { $zip.Dispose() }
+}
+
+function Select-PreviewRow($Window, [string]$Name) {
+    $view = [regex]::Match((Get-ListingView), ' top=(\d+) sel=.* rows=(.+)$')
+    if (-not $view.Success) { return $false }
+    $top = [int]$view.Groups[1].Value
+    $rows = $view.Groups[2].Value -split '\|'
+    $index = [Array]::IndexOf($rows, $Name)
+    if ($index -lt $top) { return $false }
+    $point = [TanaE2E]::ListPoint($Window.Handle, $index - $top)
+    [E2E]::Click($point[0], $point[1], $false)
+    Wait-Until { (Get-ListingView) -cmatch (' sel=' + [regex]::Escape($Name) + ' rows=') }
+}
+
+function Wait-PreviewDisplay([int]$Offset, [string]$Kind, [string]$Path, [string]$Detail = "") {
+    $show = $timePattern + 'preview: show ' + $Kind + ' ' + [regex]::Escape($Path) + '\r?$'
+    $detailPattern = $timePattern + 'preview: ' + [regex]::Escape($Detail) + '\r?$'
+    Wait-Until {
+        $lines = Get-LogFrom $Offset
+        $lines -cmatch $show -and (-not $Detail -or $lines -cmatch $detailPattern) -and
+            @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaPreview" -and $_.Foreground }).Count -eq 1
+    }
+}
+
+function Close-PreviewSample($Window, [int]$Key) {
+    $offset = Get-LogEnd
+    [E2E]::Press($Key)
+    Wait-Until {
+        (Get-LogFrom $offset) -cmatch ($timePattern + 'preview: close\r?$') -and
+            @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaPreview" }).Count -eq 0 -and
+            [TanaE2E]::FocusedControl($Window.Handle) -eq $Window.Handle
+    }
+}
+
+Invoke-Case "30 簡易な中身" {
+    $fixture = Join-Path $env:TEMP "tana-e2e\preview-$PID"
+    $folder = Join-Path $fixture "empty"
+    New-Item -ItemType Directory -Force -Path $folder -ErrorAction Stop | Out-Null
+    $pic = Join-Path $fixture "pic.png"
+    $jpeg = Join-Path $fixture "thumbnail.jpeg"
+    $bitmap = [Drawing.Bitmap]::new(200, 100)
+    try {
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $graphics.Clear([Drawing.Color]::SteelBlue)
+            $graphics.FillRectangle([Drawing.Brushes]::Gold, 20, 20, 160, 60)
+        } finally { $graphics.Dispose() }
+        $bitmap.Save($pic, [Drawing.Imaging.ImageFormat]::Png)
+        $bitmap.Save($jpeg, [Drawing.Imaging.ImageFormat]::Jpeg)
+    } finally { $bitmap.Dispose() }
+    $pdf = Join-Path $fixture "doc.pdf"
+    New-PreviewPdf $pdf
+    New-PreviewWorkbook (Join-Path $fixture "book.xlsx")
+    $deck = [IO.Compression.ZipFile]::Open((Join-Path $fixture "deck.pptx"), [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($deck, $jpeg, "docProps/thumbnail.jpeg")
+    } finally { $deck.Dispose() }
+    Remove-Item -LiteralPath $jpeg
+    $secret = [byte[]]::new(4096)
+    [byte[]]$signature = 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1
+    $signature.CopyTo($secret, 0)
+    [IO.File]::WriteAllBytes((Join-Path $fixture "secret.xlsx"), $secret)
+    $cloud = Join-Path $fixture "cloud.txt"
+    [IO.File]::WriteAllText($cloud, "online")
+    try { & attrib.exe +O $cloud 2>&1 | Out-Null } catch { Write-Host "30 attrib +O: $_" }
+    $offline = ([IO.File]::GetAttributes($cloud) -band [IO.FileAttributes]::Offline) -ne 0
+    $note = Join-Path $fixture "note.txt"
+    [IO.File]::WriteAllText($note, "note")
+    # 名前の降順でpic.pngの直後をdoc.pdfにするため, note.txtはPDFの確認後にCtrl+Hで出す.
+    [IO.File]::SetAttributes($note, [IO.FileAttributes]::Hidden)
+
+    $focused = Start-ListingTana $fixture "pic.png"
+    Check "30 一覧の窓が前面にある" $focused
+    if (-not $focused) { return }
+    $window = @(Get-AppWindows)[0]
+    $listed = Wait-Until {
+        (Get-ListingView) -cmatch ' sort=name-asc top=0 sel=pic\.png rows=empty\|book\.xlsx\|cloud\.txt\|deck\.pptx\|doc\.pdf\|pic\.png\|secret\.xlsx$'
+    }
+    Check "30 一覧でpic.pngを選んでいる" $listed
+    if (-not $listed) { return }
+    $header = [TanaE2E]::ListPoint($window.Handle, -1)
+    [E2E]::Click($header[0], $header[1], $false)
+    $sorted = Wait-Until {
+        (Get-ListingView) -cmatch ' sort=name-desc top=0 sel=pic\.png rows=empty\|secret\.xlsx\|pic\.png\|doc\.pdf\|deck\.pptx\|cloud\.txt\|book\.xlsx$'
+    }
+    Check "30 名前の降順でpic.pngの次にdoc.pdfが並ぶ" $sorted
+    if (-not $sorted) { return }
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Space)
+    $shown = Wait-PreviewDisplay $offset "image" $pic
+    Check "30 pic.pngでSpaceを押すと画像を出す" $shown
+    if (-not $shown) { return }
+    Save-Screen "30_preview_image" | Out-Null
+
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Down)
+    $shown = Wait-PreviewDisplay $offset "pdf" $pdf "page 1/2"
+    Check "30 ↓でdoc.pdfの1ページ目を出す" $shown
+    if (-not $shown) { return }
+    $selected = Wait-Until { (Get-ListingView) -cmatch ' sel=doc\.pdf rows=' }
+    Check "30 一覧の選択もdoc.pdfに動く" $selected
+    if (-not $selected) { return }
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Right)
+    $page = Wait-Until { (Get-LogFrom $offset) -cmatch ($timePattern + 'preview: page 2/2\r?$') }
+    Check "30 →でdoc.pdfの2ページ目を出す" $page
+    if (-not $page) { return }
+    Save-Screen "30_preview_pdf_page2" | Out-Null
+    $closed = Close-PreviewSample $window $VK.Space
+    Check "30 Spaceで閉じて一覧へ戻る" $closed
+    if (-not $closed) { return }
+
+    [E2E]::Press($VK.H, $VK.Ctrl)
+    $revealed = Wait-Until { (Get-ListingView) -cmatch ' rows=[^\r\n]*\|note\.txt\|' }
+    Check "30 Ctrl+Hでnote.txtを一覧に出す" $revealed
+    if (-not $revealed) { return }
+    foreach ($sample in @(
+        @{ Name = "book.xlsx"; Kind = "xlsx"; Detail = "sheet 1/2 見積" }
+        @{ Name = "deck.pptx"; Kind = "pptx"; Detail = "" }
+        @{ Name = "secret.xlsx"; Kind = "label"; Detail = "" }
+        @{ Name = "cloud.txt"; Kind = "online"; Detail = "" }
+        @{ Name = "note.txt"; Kind = "none"; Detail = "" }
+    )) {
+        if ($sample.Kind -eq "online" -and -not $offline) {
+            Write-Host "SKIP 30 cloud.txtにattrib +OでOffline属性を付けられなかった"
+            continue
+        }
+        $selected = Select-PreviewRow $window $sample.Name
+        Check "30 一覧で$($sample.Name)を選ぶ" $selected
+        if (-not $selected) { return }
+        $offset = Get-LogEnd
+        [E2E]::Press($VK.Space)
+        $shown = Wait-PreviewDisplay $offset $sample.Kind (Join-Path $fixture $sample.Name) $sample.Detail
+        Check "30 $($sample.Name)でSpaceを押すとpreview: show $($sample.Kind)が出る" $shown
+        if (-not $shown) { return }
+        if ($sample.Kind -eq "xlsx") {
+            Save-Screen "30_preview_excel_sheet1" | Out-Null
+            $offset = Get-LogEnd
+            [E2E]::Press($VK.Right)
+            $sheet = Wait-Until { (Get-LogFrom $offset) -cmatch ($timePattern + 'preview: sheet 2/2 内訳\r?$') }
+            Check "30 →でbook.xlsxのシートを内訳に切り替える" $sheet
+            if (-not $sheet) { return }
+        }
+        if ($sample.Kind -eq "label") { Save-Screen "30_preview_label" | Out-Null }
+        $key = if ($sample.Kind -eq "none") { $VK.Esc } else { $VK.Space }
+        $closed = Close-PreviewSample $window $key
+        $keyName = if ($key -eq $VK.Esc) { "Esc" } else { "Space" }
+        Check "30 $($sample.Name)の簡易な中身を${keyName}で閉じて一覧へ戻る" $closed
+        if (-not $closed) { return }
+    }
+
+    $selected = Select-PreviewRow $window "empty"
+    Check "30 一覧でフォルダーを選ぶ" $selected
+    if (-not $selected) { return }
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Space)
+    [E2E]::Press($VK.Down)
+    $folderView = Wait-Until { (Get-LogFrom $offset) -cmatch ($timePattern + 'view: [^\r\n]*sel=secret\.xlsx') }
+    Check "30 フォルダーでSpaceを押しても簡易な中身は出ない" (
+        $folderView -and (Get-LogFrom $offset) -cnotmatch ($timePattern + 'preview: show ') -and
+        @(Get-AppWindows | Where-Object { $_.ClassName -ceq "TanaPreview" }).Count -eq 0 -and
+        [TanaE2E]::FocusedControl($window.Handle) -eq $window.Handle
+    )
+} $reset
+
 Complete-E2E -Logs @($log, $pocketHandoverLog)

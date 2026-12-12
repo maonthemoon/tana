@@ -15,9 +15,13 @@ use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, SM_CXVSCROLL};
 
 pub fn font(dpi: u32) -> HFONT {
+    font_sized(dpi, 13, false)
+}
+
+pub(super) fn font_sized(dpi: u32, size: i32, bold: bool) -> HFONT {
     let mut lf = LOGFONTW {
-        lfHeight: -scale(13, dpi),
-        lfWeight: FW_NORMAL.0 as i32,
+        lfHeight: -scale(size, dpi),
+        lfWeight: if bold { FW_BOLD } else { FW_NORMAL }.0 as i32,
         lfCharSet: DEFAULT_CHARSET,
         lfQuality: CLEARTYPE_QUALITY,
         ..Default::default()
@@ -219,28 +223,30 @@ impl Side {
 }
 
 pub fn paint(hwnd: HWND, pane: &Window) {
-    unsafe {
-        let mut ps = PAINTSTRUCT::default();
-        let hdc = BeginPaint(hwnd, &mut ps);
-        let mut client = RECT::default();
-        if GetClientRect(hwnd, &mut client).is_ok() && client.right > 0 && client.bottom > 0 {
-            let buffer = CreateCompatibleDC(Some(hdc));
-            let bitmap = CreateCompatibleBitmap(hdc, client.right, client.bottom);
-            if buffer.is_invalid() || bitmap.is_invalid() {
-                draw(hdc, client, hwnd, pane);
-            } else {
-                let old = SelectObject(buffer, bitmap.into());
-                draw(buffer, client, hwnd, pane);
-                let r = ps.rcPaint;
-                let _ = BitBlt(hdc, r.left, r.top, r.right - r.left, r.bottom - r.top,
-                    Some(buffer), r.left, r.top, SRCCOPY);
-                SelectObject(buffer, old);
-            }
-            let _ = DeleteObject(bitmap.into());
-            let _ = DeleteDC(buffer);
+    unsafe { paint_buffered(hwnd, |hdc, client| draw(hdc, client, hwnd, pane)) }
+}
+
+pub(super) unsafe fn paint_buffered(hwnd: HWND, draw: impl FnOnce(HDC, RECT)) {
+    let mut ps = PAINTSTRUCT::default();
+    let hdc = BeginPaint(hwnd, &mut ps);
+    let mut client = RECT::default();
+    if GetClientRect(hwnd, &mut client).is_ok() && client.right > 0 && client.bottom > 0 {
+        let buffer = CreateCompatibleDC(Some(hdc));
+        let bitmap = CreateCompatibleBitmap(hdc, client.right, client.bottom);
+        if buffer.is_invalid() || bitmap.is_invalid() {
+            draw(hdc, client);
+        } else {
+            let old = SelectObject(buffer, bitmap.into());
+            draw(buffer, client);
+            let r = ps.rcPaint;
+            let _ = BitBlt(hdc, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                Some(buffer), r.left, r.top, SRCCOPY);
+            SelectObject(buffer, old);
         }
-        let _ = EndPaint(hwnd, &ps);
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(buffer);
     }
+    let _ = EndPaint(hwnd, &ps);
 }
 
 unsafe fn draw(hdc: HDC, window_client: RECT, hwnd: HWND, pane: &Window) {

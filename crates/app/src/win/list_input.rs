@@ -111,7 +111,7 @@ impl Window {
         self.invalidate_split(hwnd);
     }
 
-    unsafe fn select_row(&self, hwnd: HWND, action: SelectionAction) {
+    pub(super) unsafe fn select_row(&self, hwnd: HWND, action: SelectionAction) {
         let page = self.list_layout(hwnd).page;
         self.view.borrow_mut().select(action, page);
         self.refresh_list(hwnd);

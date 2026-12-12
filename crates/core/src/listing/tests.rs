@@ -240,6 +240,24 @@ fn selects_single_rows_ranges_toggles_and_all_rows() {
 }
 
 #[test]
+fn preview_starts_with_the_first_still_selected_row() {
+    use SelectionAction::*;
+    let mut list = Listing::default();
+    list.extend(["a", "b", "c"].map(file));
+    let rows = list.rows(ViewOptions::default(), &NameFilter::new("", None));
+    let mut sel = Selection::default();
+
+    sel.apply(&rows, Select(2));
+    sel.apply(&rows, ExtendTo(1));
+    sel.apply(&rows, Toggle(0));
+    assert_eq!(sel.first_selected(), Some(OsStr::new("c")));
+    sel.apply(&rows, Toggle(2));
+    assert_eq!(sel.first_selected(), Some(OsStr::new("b")));
+    sel.retain(|name| name != "b");
+    assert_eq!(sel.first_selected(), Some(OsStr::new("a")));
+}
+
+#[test]
 fn keeps_selected_names_across_sorting_insertions_and_removals() {
     let mut list = Listing::default();
     list.extend(["a", "c", "d"].map(file));

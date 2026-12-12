@@ -338,7 +338,7 @@ impl Window {
         }
     }
 
-    unsafe fn select_pocket_row(&self, hwnd: HWND, action: SelectionAction) {
+    pub(super) unsafe fn select_pocket_row(&self, hwnd: HWND, action: SelectionAction) {
         let page = self.list_layout(hwnd).page;
         with_items(|items| {
             let mut view = self.pocket_view.borrow_mut();

@@ -18,3 +18,4 @@ crates/app/src/win/settings/sample.rs	crates/app/src/win/settings.rs	01e584e960c
 crates/app/build.rs	crates/app/build.rs	01e584e960c5	863d3271bb6e	windresで設定の窓に必要なマニフェストを組み込む
 crates/app/tana.rc	crates/app/hikidashi.rc	01e584e960c5	863d3271bb6e	マニフェストのリソース
 crates/app/tana.manifest	crates/app/hikidashi.manifest	01e584e960c5	863d3271bb6e	Common Controls v6の宣言
+tools/make-notices.py	tools/make-notices.py	01e584e960c5	863d3271bb6e	Windows向けexeに入るライセンスの一覧を生成

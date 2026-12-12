@@ -25,6 +25,7 @@ mod operation_windows;
 mod paint;
 mod panes;
 mod pocket;
+mod preview;
 mod read_folder;
 mod rename_ui;
 mod settings;
@@ -95,6 +96,7 @@ struct Window {
     active_right: Cell<bool>,
     pocket: Cell<bool>,
     pocket_view: RefCell<pocket::View>,
+    preview: Cell<HWND>,
     chooser: RefCell<Option<panes::Chooser>>,
     show_hidden: Cell<bool>,
     view: RefCell<FolderView>,
@@ -198,6 +200,7 @@ unsafe fn run_windows(primary: &single_instance::Primary, launch: handover::Laun
     favorites_ui::register(instance)?;
     fav_dialog::register(instance)?;
     settings::register(instance)?;
+    let _preview_logging = preview::register(instance)?;
     let (requests, incoming) = std::sync::mpsc::channel();
     let tray = tray::Tray::new(instance, incoming)?;
     file_ui::initialize(tray.hwnd).map_err(Error::from)?;
@@ -422,7 +425,7 @@ unsafe fn handle_window_shortcut(msg: &MSG) -> bool {
     if window.rename_handle() == msg.hwnd {
         return window.rename_key(hwnd, msg);
     }
-    if window.pane_shortcut(hwnd, msg) {
+    if preview::list_key(hwnd, &window, msg) || window.pane_shortcut(hwnd, msg) {
         return true;
     }
     // 編集欄にフォーカスがあっても窓のショートカットは使える.
@@ -500,6 +503,12 @@ unsafe fn redraw_icons() {
         settings::repaint();
         for hwnd in pane_handles() {
             let _ = InvalidateRect(Some(hwnd), None, false);
+            if let Some(window) = window_of(hwnd) {
+                let preview = window.preview.get();
+                if !preview.is_invalid() {
+                    let _ = InvalidateRect(Some(preview), None, false);
+                }
+            }
         }
     }
 }
@@ -673,6 +682,11 @@ unsafe fn window_proc_inner(
             }
             window.layout(hwnd);
             window.refresh_list(hwnd);
+            preview::reposition(window.preview.get(), hwnd);
+            LRESULT(0)
+        }
+        WM_MOVE if window.parent.is_invalid() => {
+            preview::reposition(window.preview.get(), hwnd);
             LRESULT(0)
         }
         WM_DPICHANGED if window.parent.is_invalid() => {
@@ -692,6 +706,7 @@ unsafe fn window_proc_inner(
             window.end_split_adjustment(hwnd);
             window.layout(hwnd);
             window.refresh_list(hwnd);
+            preview::reposition(window.preview.get(), hwnd);
             LRESULT(0)
         }
         WM_SETTINGCHANGE | WM_THEMECHANGED | theme::WM_APPLY_THEME => {
@@ -967,6 +982,7 @@ impl Window {
             active_right: Cell::default(),
             pocket: Cell::default(),
             pocket_view: RefCell::default(),
+            preview: Cell::default(),
             chooser: RefCell::default(),
             show_hidden: Cell::new(SHOW_HIDDEN.get()),
             view: RefCell::new(view),
