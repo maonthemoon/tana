@@ -19,3 +19,4 @@ crates/app/build.rs	crates/app/build.rs	01e584e960c5	863d3271bb6e	windresで設�
 crates/app/tana.rc	crates/app/hikidashi.rc	01e584e960c5	863d3271bb6e	マニフェストのリソース
 crates/app/tana.manifest	crates/app/hikidashi.manifest	01e584e960c5	863d3271bb6e	Common Controls v6の宣言
 tools/make-notices.py	tools/make-notices.py	01e584e960c5	863d3271bb6e	Windows向けexeに入るライセンスの一覧を生成
+tools/embed-fonts.py	tools/embed-fonts.py	a241d0125928	a346b6af2e5c	本文とコードの書体を埋め込む(F109)

@@ -127,6 +127,15 @@ public static class TanaE2E
             && pid == expectedPid && PostMessage(tray, 0x0010, IntPtr.Zero, IntPtr.Zero);
     }
 
+    // トレイのアイコンを右クリックしたときと同じ知らせ(WM_TRAY = WM_APP + 2, WM_CONTEXTMENU)を送る.
+    public static bool OpenTrayMenu(uint expectedPid)
+    {
+        var tray = FindWindow("TanaTray", null);
+        uint pid;
+        return tray != IntPtr.Zero && GetWindowThreadProcessId(tray, out pid) != 0
+            && pid == expectedPid && PostMessage(tray, 0x8002, IntPtr.Zero, (IntPtr)0x007B);
+    }
+
     public static IntPtr FocusedControl(IntPtr window)
     {
         uint pid;
@@ -2450,5 +2459,21 @@ Invoke-Case "30 簡易な中身" {
         [TanaE2E]::FocusedControl($window.Handle) -eq $window.Handle
     )
 } $reset
+
+Invoke-Case "31 トレイのManual" {
+    Start-Tana | Out-Null
+    $menus = { @(Get-AppWindows | Where-Object { $_.ClassName -ceq "#32768" }) }
+    Check "31 トレイのメニューを開く知らせを送れる" ([TanaE2E]::OpenTrayMenu($script:E2EProc.Id))
+    $shown = Wait-Until { (& $menus).Count -eq 1 } 5000
+    Check "31 トレイのメニューが出る" $shown
+    if (-not $shown) { return }
+    Save-Screen "31_tray_menu" | Out-Null
+    $offset = Get-LogEnd
+    # 項目は New window, Settings, Manual, (区切り), Exit の順. 3つ下がManual.
+    [E2E]::Press($VK.Down); [E2E]::Press($VK.Down); [E2E]::Press($VK.Down); [E2E]::Press($VK.Enter)
+    $opened = Wait-Until { (Get-LogFrom $offset) -cmatch ($timePattern + 'manual: open [^\r\n]*\\docs\\manual\.html\r?$') }
+    Check "31 Manualでリポジトリのdocs\manual.htmlを開く" $opened
+    Check "31 メニューが閉じる" (Wait-Until { (& $menus).Count -eq 0 } 5000)
+}
 
 Complete-E2E -Logs @($log, $pocketHandoverLog)
