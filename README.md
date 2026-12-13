@@ -2,6 +2,17 @@
 
 Windows用の軽いファイルマネージャー. エクスプローラーの「フォルダーを開いて, 中を見て, 選んで何かする」部分を置き換えます. ランチャーのhikidashiと同じ作者の兄弟アプリです.
 
+<a href="https://maonthemoon.github.io/tana/">
+  <picture>
+    <source media="(max-width: 767px) and (prefers-color-scheme: dark)" srcset="docs/images/demo-narrow-dark.webp">
+    <source media="(max-width: 767px)" srcset="docs/images/demo-narrow-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/demo-dark.webp">
+    <img src="docs/images/demo-light.webp" alt="棚の動くデモ: ローマ字で絞り込み, オフラインのBox, Spaceで中身, 右の窓, ポケット">
+  </picture>
+</a>
+
+[紹介のページ](https://maonthemoon.github.io/tana/)(5つの場面を選んで見られます) | [マニュアル](https://maonthemoon.github.io/tana/manual.html)
+
 エクスプローラーは, Box Driveやネットワークドライブのフォルダーを開くと, 通信を待って固まることがあります. 棚はフォルダーを窓とは別のスレッドで読むので, つながらない場所を開いても窓の操作は止まりません. つながらないネットワークドライブは2秒で「接続できません」と出し, オフラインのBoxのフォルダーは`Box is offline`と出します.
 
 ## できること
@@ -31,7 +42,7 @@ cloneしたフォルダーの`bin\Tana.exe`を起動します. ダウンロー�
 
 ## 使い方
 
-キーと操作の全部は[マニュアル](docs/manual.md)にあります.
+キーと操作の全部は[マニュアル](https://maonthemoon.github.io/tana/manual.html)にあります. 同じものがcloneしたフォルダーの`docs\manual.html`にあり, トレイのアイコンを右クリックして`Manual`を選ぶと開きます.
 
 | したいこと | 操作 |
 |---|---|

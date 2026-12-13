@@ -64,7 +64,7 @@
       <ul class="prep">
         <li>このページは, 棚を渡すたびに出し直します. OKになった項目は外し, まだの項目は残します. 区分の見出しの括弧は, どの決定の確認かです.</li>
         <li>入れ方: PowerShellで次を打つと, ユーザーフォルダーの<code>tana</code>に入ります. ログインは要りません. 更新は, 棚をトレイのアイコンの右クリックの<code>Exit</code>で止めてから, そのフォルダーで<code>git pull</code>します.<span class="sample bits" data-cmd="clone"></span></li>
-        <li>起動は<code>Win+R</code>に<code>%USERPROFILE%\tana\bin\Tana.exe</code>を貼ります. 設定は<code>%APPDATA%\Tana\config.toml</code>, ログは<code>%LOCALAPPDATA%\Tana\tana.log</code>です. NGのときは, ログの最後の数十行もメモに貼ってください(会社のフォルダー名が入っていれば消してから). 操作は<a href="https://github.com/maonthemoon/tana/blob/main/docs/manual.md">マニュアル</a>にあります.</li>
+        <li>起動は<code>Win+R</code>に<code>%USERPROFILE%\tana\bin\Tana.exe</code>を貼ります. 設定は<code>%APPDATA%\Tana\config.toml</code>, ログは<code>%LOCALAPPDATA%\Tana\tana.log</code>です. NGのときは, ログの最後の数十行もメモに貼ってください(会社のフォルダー名が入っていれば消してから). 操作はマニュアル(トレイのアイコンを右クリックして<code>Manual</code>)にあります.</li>
         <li>一覧, 絞り込み, 並べ替え, コピー, 移動, 同じ名前の画面, 元に戻す, ポケット, 右の窓, Favorites, 設定の画面, 普通のファイルの簡易な中身, <code>--pocket</code>は, GitHub ActionsのWindowsで確かめました. このページには, 会社PCでしか分からないことだけを入れています.</li>
       </ul>
     </header>
@@ -87,7 +87,8 @@
       var AREAS = [
         ["起動(F84)", "会社PCの制限で止められないかを見ます.", [
           ["S1", "上の入れ方でcloneし, <kbd>Win+R</kbd>に" + c("%USERPROFILE%\\tana\\bin\\Tana.exe") + "を貼って<kbd>Enter</kbd>", "警告やブロックの画面が出ずに窓が開く. ダウンロードのフォルダーが出て, 左にFavoritesの欄がある. タスクトレイに棚のアイコンが出る. 警告が出たら, その文をメモに書く"],
-          ["S2", "設定の画面(トレイのアイコンを右クリックして<code>Settings</code>)の<code>General</code>で<code>Start with Windows</code>をオンにし, 次にPCを起動したときにトレイを見る", "棚のアイコンがトレイにある(窓は開かない). 再起動するまで見られなければ, 次の確認に回してよい"]
+          ["S2", "トレイのアイコンを右クリックして<code>Manual</code>を選ぶ", "いつものブラウザーでマニュアル(<code>%USERPROFILE%\\tana\\docs\\manual.html</code>)が開き, 書体や表が崩れていない"],
+          ["S3", "設定の画面(トレイのアイコンを右クリックして<code>Settings</code>)の<code>General</code>で<code>Start with Windows</code>をオンにし, 次にPCを起動したときにトレイを見る", "棚のアイコンがトレイにある(窓は開かない). 再起動するまで見られなければ, 次の確認に回してよい"]
         ]],
         ["見た目", "Actionsの画像では確かめられなかった, 会社PCの画面での見た目です.", [
           ["V1", "一覧でファイルを選んで<kbd>F2</kbd>", "名前の欄がその行の位置に出る. 枠が二重になる, 字が欠ける, 古いWindowsのような見た目になる, がない. <kbd>Esc</kbd>で元に戻る"],

@@ -18,7 +18,11 @@ Windows向けの軽いファイルマネージャー. hikidashi(`maonthemoon/hik
 | `rustyfiles調査.md` | Rust製のファイルマネージャーrustyfiles(MIT)のうち, 棚で写せる, 真似できる部分 |
 | `会話の記録.md` | 設計の壁打ち(hikidashiのセッションで行った分)から棚の部分だけを抜き出したもの. 決定の元になったユーザーの使い方と考え |
 | `渡しの構想メモ.md` | ユーザーが別に壁打ちした元の構想(渡し). 一部は`設計.md`で置き換わった |
-| `README.md`, `docs/manual.md` | 使う人向けの文書(できること, 入れ方, 操作の全部). 機能や動きを変えたら同じ作業で直す |
+| `README.md` | 使う人向けの紹介と入れ方. 機能や動きを変えたら, マニュアルと一緒に同じ作業で直す |
+| `manual-src/index.html` | マニュアルの元(正本). 編集はこれ. `tools/build-docs.sh`で`docs/manual.html`を作る(トレイの`Manual`と, GitHub Pagesで開くもの) |
+| `site-src/index.html`, `demo-src/` | 紹介のページ(GitHub Pagesのトップ. `docs/index.html`)の元と, 中の動くデモ. `tools/build-docs.sh`で作る |
+| `tools/make-demo.py` | READMEの動く画像(`docs/images/demo-*.webp`)を紹介のページのデモから作る. `uv run tools/make-demo.py`(4枚で数分. バックグラウンドで動かす) |
+| `POSITIONING.md` | 棚の強み, 弱み, ほかの道具と比べた結果. README, マニュアル, 紹介のページの文はこれに合わせる |
 | `check-src/index.html`, `tools/build-check.sh` | 実機の確認のページの元と, 1ファイルにするスクリプト(`out/check.html`). 確認(最新) https://claude.ai/artifact/3AwPkxtUqcL6qtsV1sD5M2 (slug `11957de2-fa4b-4978-a145-463708f4cb19`)をいつも出し直す. 作りはhikidashiの確認のページを写した |
 | `mock-src/index.html` | 窓の形. https://claude.ai/artifact/2kVhbukWWGj7Tpe7JG3teZ (slug `0e2bcecb-8d85-408c-9f75-b7f29d0b038e`) |
 | `mock-src/collect.html` | 集める, 送る(F14, F15). https://claude.ai/artifact/5Q57KTRhhcVmfQ15vJY8Mk (slug `239d318d-db2a-4b13-a2cf-d91d24922fb7`) |
@@ -55,7 +59,7 @@ Windows向けの軽いファイルマネージャー. hikidashi(`maonthemoon/hik
 - 実装は, 2つ以上の作業に分かれる大きさならcodex-loopを使うかを一言で提案する(モックと選んだ案を計画に入れる). 小さな直しは自分で行う.
 - キーや画面の動きを変えたら, Actionsのe2e(スキル`windows-e2e`)に確認を足す. e2eで確かめたことと, 実機でしか確かめられないこと(会社PCの本物のフォルダー, Box, ネットワークドライブ, 速さ, 日本語入力, TeamsとOutlookへのドラッグ, 会社PCの制限)は分けて報告する.
 - 実機での確認は, e2eが通ってから会社PCで行う. 渡すたびに確認のページ(`check-src/index.html`の`AREAS`を直し, `tools/build-check.sh`で作って, 上の表の確認(最新)に出し直す)を作り, 実機でしか分からないことだけを入れる(テストとe2eで確かめたことは初めに1行でまとめる). 一度OKになった項目は入れない.
-- リリースの初めに, 前のリリースからの変更点がREADMEとマニュアルに書かれているかを確かめ, なければ書く.
+- リリースの初めに, 前のリリースからの変更点がREADMEとマニュアルに書かれているかを確かめ, なければ書く. マニュアルと紹介のページの元を直したら`tools/build-docs.sh`を実行し, デモを直したら`uv run tools/make-demo.py`も実行して, できたファイルも一緒にcommitする(見出しに新しい文字を足したときも. 埋め込んだ書体にない文字が出るため).
 - 人に配るまでは, このリポジトリだけで作る(F48). 作業ブランチもe2eもこのリポジトリに置く. このリポジトリは2026-12-11から公開なので, Actionsの枠は気にしなくてよい(F77). 会社PCはWindowsのgitでこのリポジトリをcloneし, `bin/Tana.exe`を`git pull`で受け取る(F84). 会社の人に配るときに, hikidashiと同じく`tana`(ソース, exe, README)と`tana-dev`(開発用の文書)に分け, ここを書き直す.
 - クレートは`決定事項.md`のF83とF96のもの. それ以外を足すときは, 足す前にユーザーに確認する.
 

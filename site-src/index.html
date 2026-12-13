@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>棚(Tana) · ローマ字で絞れるファイルマネージャー</title>
+  <meta name="claude:search" content="Windows用の軽いファイルマネージャー棚(Tana)の紹介のページ. フォルダーの一覧でローマ字を打つと日本語の名前のファイルに絞り込め, Spaceで中身を見て, ポケットに集めたファイルをまとめて貼れる. 動くデモ, 向いている人と向いていない人, 入れ方を載せる.">
+  <meta name="description" content="Windows用の軽いファイルマネージャー. フォルダーの一覧でローマ字を打つと, 日本語の名前のファイルに絞り込めます.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700&family=Noto+Serif+JP:wght@500;600;700&family=Noto+Sans+Mono:wght@400;700&display=swap">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='14' fill='%23141413'/%3E%3Cg fill='none' stroke='%23D97757' stroke-width='5' stroke-linecap='round'%3E%3Cpath d='M16 20h32M16 32h32M16 44h32'/%3E%3C/g%3E%3C/svg%3E">
+  <link rel="stylesheet" href="base.css">
+  <link rel="stylesheet" href="../demo-src/demo.css">
+  <script src="theme.js"></script>
+  <style>
+    .hero { padding-block: var(--space-64) var(--space-32); }
+    @media (min-width: 1024px) { .hero { padding-block: var(--space-80) var(--space-32); } }
+    .hero__title { max-width: 22em; }
+
+    .points .card__title { font-size: var(--fs-h5); }
+    :is(.points, .more-table, .steps) code { white-space: nowrap; }
+    .steps code.wrap { white-space: normal; overflow-wrap: anywhere; }
+    .fit h3 { margin-top: 0; }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">本文へ移動</a>
+  <header class="site-header">
+    <div class="container site-header__inner">
+      <a class="brand" href="#">
+        <svg class="brand__mark" viewBox="0 0 64 64" aria-hidden="true"><rect x="2" y="2" width="60" height="60" rx="14" fill="#141413" style="stroke: var(--border)" stroke-width="1.5"/><g fill="none" stroke="#D97757" stroke-width="5" stroke-linecap="round"><path d="M16 20h32M16 32h32M16 44h32"/></g></svg>
+        Tana
+      </a>
+      <nav class="site-nav" aria-label="グローバル">
+        <a class="hide-sm" href="#why">強み</a>
+        <a class="hide-sm" href="#fit">向き不向き</a>
+        <a class="hide-sm" href="manual.html">マニュアル</a>
+        <a class="hide-sm" href="https://github.com/maonthemoon/tana">GitHub</a>
+        <button class="theme-toggle" type="button" data-theme-toggle>☾</button>
+        <a class="btn btn--sm" href="#start">はじめかた</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero container">
+      <p class="eyebrow">Windows用のファイルマネージャー</p>
+      <h1 class="display-2 hero__title">フォルダーを開いて打つだけ.<br>ローマ字のまま, 日本語のファイルに絞れる.</h1>
+      <p class="lead hero__lead">Windows用の軽いファイルマネージャー. エクスプローラーの「開いて, 見て, 選んで何かする」部分を置き換えます.</p>
+      <div class="cluster hero__actions">
+        <a class="btn btn--accent btn--lg" href="https://github.com/maonthemoon/tana">GitHubから入手 <span class="arrow" aria-hidden="true">→</span></a>
+        <a class="btn btn--secondary btn--lg" href="manual.html">マニュアル</a>
+      </div>
+    </section>
+
+    <section class="container" aria-labelledby="demo-title">
+      <h2 id="demo-title" class="sr-only">動くデモ</h2>
+      <div class="demo" data-scenes="all"></div>
+    </section>
+
+    <section id="why" class="section section--subtle">
+      <div class="container stack" style="--stack: var(--space-48)">
+        <div class="stack" style="max-width: 40em">
+          <h2>開いてから選ぶまでの手間を減らす</h2>
+          <p class="muted">フォルダーを開いて, 中を見て, ファイルを選んで何かする. 棚は, この流れの中で起きる変換, 開き直し, フォルダーの行き来を減らします.</p>
+        </div>
+        <div class="grid points" style="--min: 440px">
+          <article class="card">
+            <h3 class="card__title">ローマ字のまま, 日本語のファイルに絞る</h3>
+            <p class="card__body">フォルダーの一覧で打ち始めるだけで, 絞り込みの欄が出ます. <code>mitsu</code>と打てば「見積書_A社.xlsx」「2026見積一覧.xlsx」が残り, <code>kaigi</code>なら「会議」の付くファイルが残ります. 照合はランチャーのhikidashiと同じで, 辞書は同梱です. 設定は要りません.</p>
+          </article>
+          <!-- 会社PCの確認(B1, B2, N1〜N3)の結果で直す -->
+          <article class="card">
+            <h3 class="card__title">Boxやネットワークドライブは, 読む前につながるかを確かめる</h3>
+            <p class="card__body">フォルダーは窓とは別のスレッドで読みます. ネットワークドライブは, 一覧を読む前にサーバーにつながるかを2秒以内で確かめ, つながらなければ<code>Can't reach fileserver</code>のように出します. Box Driveのフォルダーは, Box Driveの索引から名前を先に出し, 更新日時と大きさは後から埋めます. Boxがオフラインなら<code>Box is offline</code>と出します. Box Driveのオンライン専用のファイルは, 中を読むとダウンロードが始まるので, 中身を出すときも読みません.</p>
+          </article>
+          <article class="card">
+            <h3 class="card__title">Spaceで, ExcelもPDFも開かずに見る</h3>
+            <p class="card__body">ファイルを選んで<kbd>Space</kbd>を押すと, 窓の上に中身が出ます. Excelは<kbd>←</kbd><kbd>→</kbd>でシートを, PDFはページを送り, <kbd>↑</kbd><kbd>↓</kbd>で前後のファイルに替わります. PowerPointは1枚目の縮小画像を, 画像はそのまま出します. 棚が自分でファイルを読むので, Officeのプレビューの部品は使いません. 秘密度ラベルで暗号化されたファイルには, 中身を出せない理由と, <kbd>Enter</kbd>で開けることを出します.</p>
+          </article>
+          <article class="card">
+            <h3 class="card__title">あちこちのファイルをポケットに集め, まとめて貼る</h3>
+            <p class="card__body">別々のフォルダーで<kbd>Ctrl</kbd>+<kbd>P</kbd>を押してファイルを集め, 貼る先のフォルダーで<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>を押すと, 集めた全部をコピーします. 入れるときはファイルを動かさず, 場所を覚えるだけです. 貼ったあとも中身は残るので, 続けて別のフォルダーにも貼れます. hikidashiの次の版(v1. まだ公開していません)では, 検索結果から, 棚の窓を開かずにポケットへ入れられます.</p>
+          </article>
+          <article class="card">
+            <h3 class="card__title">右クリックには, 使う項目だけを出す</h3>
+            <p class="card__body">右クリックのメニューには, 棚の操作(<code>Open</code>, <code>Copy</code>, <code>Rename</code>など)と, 設定で選んだWindowsの項目(秘密度ラベルを付ける項目など)だけを出します. エクスプローラーの右クリックに出る項目を, 全部は読みにいきません.</p>
+          </article>
+        </div>
+        <p class="muted">すべての操作は<a href="manual.html">マニュアル</a>にあります.</p>
+      </div>
+    </section>
+
+    <section id="more" class="section">
+      <div class="container stack" style="--stack: var(--space-32)">
+        <h2>ほかにできること</h2>
+        <div class="table-wrap more-table">
+          <table>
+            <thead><tr><th>したいこと</th><th>操作</th></tr></thead>
+            <tbody>
+              <tr><td>右にもう1つのフォルダーを出し, 左右の間でコピー, 移動する</td><td><kbd>Tab</kbd>で出し, <kbd>Ctrl</kbd>+<kbd>→</kbd>, <kbd>Ctrl</kbd>+<kbd>←</kbd>で送る. <kbd>Shift</kbd>を足すと移動</td></tr>
+              <tr><td>コピー, 移動, 名前の変更, ごみ箱へ移す操作を戻す. 棚が動いている間は何回でも戻せる</td><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td></tr>
+              <tr><td>よく使うフォルダーをFavoritesに足し, そこから開く</td><td><kbd>Ctrl</kbd>+<kbd>D</kbd>で足し, パスの欄の左の☆か<kbd>Ctrl</kbd>+<kbd>L</kbd>で出す</td></tr>
+              <tr><td>ファイルをメールやTeamsの窓へドラッグして添付する</td><td>一覧の行をドラッグ</td></tr>
+              <tr><td>貼る先に同じ名前のファイルがあるとき, ぶつかるファイルを一覧にして1回だけ聞く</td><td>コピーと移動のとき</td></tr>
+              <tr><td>名前順と更新日時順を切り替える</td><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td></tr>
+              <tr><td>ライトとダークを切り替える(既定はWindowsの設定に合わせる)</td><td>設定の画面の<code>General</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="fit" class="section section--subtle">
+      <div class="container stack" style="--stack: var(--space-32)">
+        <div class="stack" style="max-width: 40em">
+          <h2>向いている人, 向いていない人</h2>
+          <p class="muted">下の階層のフォルダーまでまとめて名前で探すならEverythingかhikidashi, サムネイルやZIPの中を見るならエクスプローラーが向いています. 棚は, エクスプローラーと並べて使えます.</p>
+        </div>
+        <div class="split fit" style="align-items: start">
+          <div class="prose">
+            <h3>棚が向いている</h3>
+            <ul>
+              <li>日本語の名前のファイルが多いフォルダーを, 1日に何度も開く</li>
+              <li>Box Driveやネットワークドライブのフォルダーをよく開く</li>
+              <li>ExcelやPDFを, 開く前に中を確かめたい</li>
+              <li>別々のフォルダーのファイルを, 1つのフォルダーにまとめて送ることがある</li>
+            </ul>
+          </div>
+          <div class="prose">
+            <h3>ほかの道具が向いている</h3>
+            <ul>
+              <li>下の階層のフォルダーまでまとめて探したい(棚が絞るのは, 今のフォルダーの中だけです)</li>
+              <li>タブ, サムネイル, ZIPの中, FTP, 一括の名前の変更, ネットワーク上のPCの一覧を使いたい</li>
+              <li>画面の表記を日本語にしたい(棚の画面は英語です. 設定の画面とトレイのメニューは日本語にできます)</li>
+              <li>署名と自動更新のあるソフトを使いたい, Windows以外でも使いたい</li>
+            </ul>
+          </div>
+        </div>
+        <p class="muted">会社のPCの本物のBox Drive, ネットワークドライブ, 日本語入力での動きは, まだ確かめていません(2026年12月時点).</p>
+        <p class="caption">製品名は, それぞれの権利者のものです.</p>
+      </div>
+    </section>
+
+    <section id="light" class="section">
+      <div class="container stack" style="--stack: var(--space-48)">
+        <h2>試すのも, やめるのも簡単</h2>
+        <div class="grid points" style="--min: 240px">
+          <article class="card">
+            <h3 class="card__title">置くだけで動く</h3>
+            <p class="card__body">exeは1つで約4.5MB. 辞書のファイル(<code>SKK-JISYO.L</code>)と同じフォルダーに置いて起動します. インストールも, 管理者権限も要りません.</p>
+          </article>
+          <article class="card">
+            <h3 class="card__title">無料</h3>
+            <p class="card__body">無料で使えます. ソースはGitHubで公開しています.</p>
+          </article>
+          <article class="card">
+            <h3 class="card__title">消せば終わり</h3>
+            <p class="card__body"><code>Start with Windows</code>を入れていたら設定の画面で外し, トレイの<code>Exit</code>で止めてから, cloneしたフォルダーと, 設定とログのフォルダー(<code>%APPDATA%\Tana</code>, <code>%LOCALAPPDATA%\Tana</code>)を消すだけです.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="start" class="section section--subtle">
+      <div class="container stack" style="--stack: var(--space-32)">
+        <h2>はじめかた</h2>
+        <ol class="steps" style="--min: 240px">
+          <li class="card"><span class="card__title">clone</span><span class="card__body"><code class="wrap">git clone https://github.com/maonthemoon/tana.git</code></span></li>
+          <li class="card"><span class="card__title">起動</span><span class="card__body">cloneしたフォルダーの<code>bin\Tana.exe</code>を起動します. ダウンロードのフォルダーが開き, タスクトレイに棚のアイコンが出ます.</span></li>
+          <li class="card"><span class="card__title">打つ</span><span class="card__body">一覧でローマ字を打って絞ります. ファイルを選んで<kbd>Space</kbd>で中身, <kbd>Tab</kbd>で右の窓が出ます.</span></li>
+          <li class="card"><span class="card__title">更新</span><span class="card__body">新しい版は<code>git pull</code>で受け取ります. 動いている棚は, トレイの<code>Exit</code>で止めてから.</span></li>
+        </ol>
+        <p class="muted">64ビットのWindowsで動きます. 辞書の<code>bin\SKK-JISYO.L</code>がなければ, hikidashiの辞書を使います. どちらもなければ, ローマ字で漢字やかなの名前には絞れません. 詳しい使い方は<a href="manual.html">マニュアル</a>にあります.</p>
+      </div>
+    </section>
+
+    <section class="section section--inverse">
+      <div class="container"><div class="stack" style="--stack: var(--space-24); max-width: var(--reading-max)">
+        <h2 class="display-2">まず, いつものフォルダーで打ってみる</h2>
+        <p style="opacity:.8">無料. ソースはGitHubにあります.</p>
+        <div class="cluster">
+          <a class="btn btn--accent btn--lg" href="https://github.com/maonthemoon/tana">GitHubから入手 <span class="arrow" aria-hidden="true">→</span></a>
+        </div>
+      </div></div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container stack" style="--stack: var(--space-24)">
+      <div class="cluster" style="--gap: var(--space-24)">
+        <a href="manual.html">マニュアル</a>
+        <a href="https://github.com/maonthemoon/tana">GitHub</a>
+        <a href="https://github.com/maonthemoon/tana/blob/main/THIRD-PARTY-NOTICES.txt">ライセンス表記</a>
+      </div>
+      <p class="caption">© 2026 maonthemoon.</p>
+    </div>
+  </footer>
+
+  <script src="../demo-src/demo.js"></script>
+</body>
+</html>
