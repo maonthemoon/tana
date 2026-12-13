@@ -15,6 +15,7 @@ const NIN_KEYSELECT: u32 = NIN_SELECT + 1;
 const NEW_WINDOW: i32 = 1;
 const EXIT: i32 = 2;
 const SETTINGS: i32 = 3;
+const MANUAL: i32 = 4;
 
 pub struct Tray {
     pub hwnd: HWND,
@@ -153,6 +154,7 @@ unsafe fn menu(hwnd: HWND, point: POINT) {
     super::dark::apply_menu();
     let command = if append(NEW_WINDOW, "New window")
         && append(SETTINGS, "Settings")
+        && append(MANUAL, "Manual")
         && AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()).is_ok()
         && append(EXIT, "Exit")
     {
@@ -176,10 +178,32 @@ unsafe fn menu(hwnd: HWND, point: POINT) {
     match command {
         NEW_WINDOW => super::open_default_window(),
         SETTINGS => super::settings::open(),
+        MANUAL => open_manual(hwnd, lang),
         EXIT => PostQuitMessage(0),
         _ => {}
     }
 }
+
+/// 配った`docs\manual.html`(exeの隣か1つ上の`docs`)を既定のブラウザーで開く. Webのマニュアルは見にいかない(hikidashiのK46と同じ).
+unsafe fn open_manual(hwnd: HWND, lang: tana_core::i18n::Lang) {
+    let found = std::env::current_exe().ok()
+        .and_then(|exe| exe.parent().map(tana_core::manual::candidates))
+        .and_then(|paths| paths.into_iter().find(|path| path.is_file()));
+    match found {
+        Some(path) => {
+            super::diag::log(&format!("manual: open {}", path.display()));
+            super::open_file::open(path);
+        }
+        None => {
+            super::diag::log("manual: not found");
+            let text = super::util::wide_os(tr(lang, MANUAL_MISSING).as_ref());
+            let title = super::util::wide_os(tr(lang, "Tana").as_ref());
+            MessageBoxW(Some(hwnd), PCWSTR(text.as_ptr()), PCWSTR(title.as_ptr()), MB_OK | MB_ICONINFORMATION);
+        }
+    }
+}
+
+const MANUAL_MISSING: &str = "The manual was not found. The docs folder (docs\\manual.html) that comes with Tana.exe is needed.";
 
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -102,6 +102,8 @@ const PAIRS: &[(&str, &str)] = &[
     // トレイのメニュー
     ("New window", "新しい窓"),
     ("Settings", "設定"),
+    ("Manual", "マニュアル"),
+    ("The manual was not found. The docs folder (docs\\manual.html) that comes with Tana.exe is needed.", "マニュアルが見つかりません. Tana.exeと一緒に配ったdocsフォルダー(docs\\manual.html)が要ります."),
     ("Exit", "終了"),
     // 設定の画面
     ("Tana settings", "棚の設定"),

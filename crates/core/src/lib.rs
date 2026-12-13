@@ -9,6 +9,7 @@ pub mod fileops;
 pub mod i18n;
 pub mod launch;
 pub mod listing;
+pub mod manual;
 pub mod messages;
 pub mod navigation;
 pub mod network;

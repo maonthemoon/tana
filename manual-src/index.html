@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>棚(Tana)のマニュアル</title>
+  <meta name="claude:search" content="Windows向けファイルマネージャー棚の使い方のマニュアル. 起動, フォルダーの移動, 絞り込み, 中身を見る, ファイルの操作, 右の窓, ポケット, Favorites, 設定, hikidashiとの連携を節ごとに説明する.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700&family=Noto+Serif+JP:wght@500;600;700&family=Noto+Sans+Mono:wght@400;700&display=swap">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='14' fill='%23141413'/%3E%3Cg fill='none' stroke='%23D97757' stroke-width='5' stroke-linecap='round'%3E%3Cpath d='M16 20h32M16 32h32M16 44h32'/%3E%3C/g%3E%3C/svg%3E">
+  <link rel="stylesheet" href="base.css">
+  <script src="theme.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">本文へ移動</a>
+
+  <header class="site-header site-header--docs">
+    <div class="docs-header__inner">
+      <div class="docs-header__bar">
+        <a class="brand" href="#main">
+          <svg class="brand__mark" viewBox="0 0 64 64" aria-hidden="true"><rect x="2" y="2" width="60" height="60" rx="14" fill="#141413" style="stroke: var(--border)" stroke-width="1.5"/><g fill="none" stroke="#D97757" stroke-width="5" stroke-linecap="round"><path d="M16 20h32M16 32h32M16 44h32"/></g></svg>
+          Tana
+        </a>
+        <label class="docs-search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input type="search" placeholder="項目を絞り込む" aria-label="ナビゲーションの項目を絞り込む" data-nav-filter>
+          <kbd aria-hidden="true">Ctrl K</kbd>
+        </label>
+        <nav class="site-nav" aria-label="外部リンク">
+          <a class="hide-sm" href="https://github.com/maonthemoon/tana" target="_blank" rel="noopener">GitHub</a>
+          <button class="theme-toggle" type="button" data-theme-toggle>☾</button>
+        </nav>
+      </div>
+      <nav class="docs-tabs" aria-label="セクション">
+        <a href="index.html">Tanaとは</a>
+        <a href="#main" aria-current="page">マニュアル</a>
+        <a href="https://github.com/maonthemoon/tana" target="_blank" rel="noopener">ソースコード</a>
+      </nav>
+      <div class="docs-mobilebar">
+        <button class="docs-menu-btn" type="button" data-nav-toggle aria-controls="docs-nav" aria-expanded="false" aria-label="ナビゲーションを開く">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+        <span class="docs-mobilebar__crumb">Tana <span aria-hidden="true">›</span> <strong>マニュアル</strong></span>
+      </div>
+    </div>
+  </header>
+
+  <div class="docs-layout">
+    <aside class="docs-sidebar" id="docs-nav" aria-label="ドキュメントナビゲーション">
+      <div class="nav-group">
+        <p class="nav-group__title">Tana</p>
+        <ul class="nav-list">
+          <li><a href="#main" aria-current="page">マニュアル</a></li>
+          <li><a href="index.html">Tanaとは</a></li>
+        </ul>
+      </div>
+      <div class="nav-group">
+        <p class="nav-group__title">はじめに</p>
+        <ul class="nav-list">
+          <li><a href="#start">起動と窓</a></li>
+        </ul>
+      </div>
+      <div class="nav-group">
+        <p class="nav-group__title">使い方</p>
+        <ul class="nav-list">
+          <li><a href="#move">フォルダーを移る</a></li>
+          <li><a href="#list">一覧</a></li>
+          <li><a href="#filter">名前で絞り込む</a></li>
+          <li><a href="#preview">中身を見る</a></li>
+          <li><a href="#fileops">ファイルの操作</a></li>
+          <li><a href="#pane">右の窓</a></li>
+          <li><a href="#pocket">ポケット</a></li>
+          <li><a href="#favorites">Favorites</a></li>
+        </ul>
+      </div>
+      <div class="nav-group">
+        <p class="nav-group__title">設定と連携</p>
+        <ul class="nav-list">
+          <li><a href="#settings">設定</a></li>
+          <li><a href="#hikidashi">hikidashiから使う</a></li>
+          <li><a href="#trouble">困ったとき</a></li>
+        </ul>
+      </div>
+      <div class="nav-group">
+        <p class="nav-group__title">リンク</p>
+        <ul class="nav-list">
+          <li><a href="https://github.com/maonthemoon/tana" target="_blank" rel="noopener">GitHub<svg class="nav-ext" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 1h6v6M9 1 1 9"/></svg></a></li>
+        </ul>
+      </div>
+    </aside>
+    <div class="docs-backdrop" aria-hidden="true"></div>
+
+    <main id="main" class="docs-main">
+      <header class="docs-page-header">
+        <p class="docs-eyebrow">Tana</p>
+        <h1>棚(Tana)のマニュアル</h1>
+      </header>
+
+      <article class="prose">
+        <p>棚の操作を, したいことごとにまとめたものです. インストールは<a href="https://github.com/maonthemoon/tana#インストール">README</a>を見てください. 画面の表記は英語です(設定の画面とトレイのメニューだけは, 設定で日本語にもできます).</p>
+
+        <h2 id="start">起動と窓</h2>
+        <p><code>Tana.exe</code>を引数なしで起動すると, ダウンロードのフォルダーを開き, 窓の左にFavoritesの欄を出して始めます. 引数にフォルダーのパスを渡すと, そのフォルダーを開きます. ファイルのパスを渡すと, そのファイルのあるフォルダーを開いて, そのファイルを選びます.</p>
+        <div class="codeblock">
+          <button class="copy-btn" type="button">コピー</button>
+          <pre><code>Tana.exe "C:\Users\me\Documents\見積"</code></pre>
+        </div>
+        <p>棚がすでに動いているときに<code>Tana.exe</code>を起動すると, 動いている棚が新しい窓を開きます. 開いている窓は切り替えません.</p>
+        <p>窓は普通のアプリの窓で, タスクバーと<kbd>Alt</kbd>+<kbd>Tab</kbd>で前に出せます. 新しい窓は毎回同じ大きさで, マウスのカーソルがあるモニターの中央に開きます. 窓の大きさと位置は覚えません.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>キー</th><th>動き</th></tr></thead>
+            <tbody>
+              <tr><td><code>Ctrl+N</code></td><td>今のフォルダーを新しい窓で開く</td></tr>
+              <tr><td><code>Ctrl+W</code></td><td>窓を閉じる</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>窓をすべて閉じても, 棚はタスクトレイで動き続けます. ポケット(下の「ポケット」)の中身を, 窓を閉じても覚えておくためです. トレイのアイコンを押すと最後に使った窓を前に出し, 窓がなければダウンロードのフォルダーを開きます. アイコンを右クリックすると, 次のメニューが出ます.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>項目</th><th>動き</th></tr></thead>
+            <tbody>
+              <tr><td><code>New window</code></td><td>ダウンロードのフォルダーを新しい窓で開く</td></tr>
+              <tr><td><code>Settings</code></td><td>設定の画面を開く</td></tr>
+              <tr><td><code>Exit</code></td><td>すべての窓を閉じて棚を終える. ポケットの中身は消える</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>サインアウトしたときも棚は終わります.</p>
+
+        <h2 id="move">フォルダーを移る</h2>
+        <p>窓の上のパスの欄にフォルダーのパスを打つか貼って<kbd>Enter</kbd>を押すと, そのフォルダーへ移ります. ファイルのパスなら, そのファイルを既定のソフトで開き, 一覧もそのファイルのあるフォルダーへ移って, そのファイルを選びます. パスの欄で<kbd>Tab</kbd>を押すと, 打った途中までのフォルダー名を補います. <kbd>Esc</kbd>で打った文字を取り消します.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>キー</th><th>動き</th></tr></thead>
+            <tbody>
+              <tr><td><code>Ctrl+L</code></td><td>パスの欄へ移り, 下にFavoritesを出す</td></tr>
+              <tr><td><kbd>Enter</kbd></td><td>選んだフォルダーに入る. ファイルは既定のソフトで開く</td></tr>
+              <tr><td><kbd>Alt</kbd>+<kbd>↑</kbd></td><td>上の階層へ</td></tr>
+              <tr><td><kbd>Backspace</kbd></td><td>上の階層へ(絞り込みの欄が空のとき)</td></tr>
+              <tr><td><kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>Alt</kbd>+<kbd>→</kbd></td><td>前のフォルダーへ戻る, 進む. マウスの戻る, 進むのボタンも同じ</td></tr>
+              <tr><td><kbd>F5</kbd></td><td>今のフォルダーを読み直す</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>ネットワークドライブ(<code>\\server\…</code>と, ドライブ文字を割り当てたもの)は, 一覧を読む前にサーバーにつながるかを2秒以内で確かめ, つながらなければ一覧を読まずに「接続できません」と出します. Box Driveのフォルダーは, Box Driveの索引から名前をすぐ出し, 更新日時と大きさは裏で読んで埋めます. Boxがオフラインのときは, 一覧を出さずに<code>Box is offline</code>と出します. 読むのに0.4秒以上かかると<code>Loading…</code>と出しますが, その間も窓の操作はできます.</p>
+
+        <h2 id="list">一覧</h2>
+        <p>一覧の列は, 名前, 更新日時, 大きさです. 種類はアイコンで見分けます. フォルダーは, どの並べ方でもファイルより先に並びます.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>操作</th><th>動き</th></tr></thead>
+            <tbody>
+              <tr><td><code>Ctrl+S</code></td><td>名前順と更新日時順を切り替える</td></tr>
+              <tr><td>列の見出しを押す</td><td>その列の順に並べる. 同じ見出しをもう一度押すと逆の順</td></tr>
+              <tr><td><code>Ctrl+H</code></td><td>隠しファイルを薄い字で出すかを切り替える. すべての窓で同じになる</td></tr>
+              <tr><td><kbd>↑</kbd>/<kbd>↓</kbd>, <kbd>Home</kbd>/<kbd>End</kbd>, <kbd>PageUp</kbd>/<kbd>PageDown</kbd></td><td>選ぶ行を動かす</td></tr>
+              <tr><td><kbd>Shift</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd>, <kbd>Ctrl</kbd>か<kbd>Shift</kbd>を押しながらクリック, <code>Ctrl+A</code></td><td>複数のファイルを選ぶ</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>並べ方はすべてのフォルダーで同じで, フォルダーごとに変わりません. 既定は名前順です. 更新日時は, 今年なら<code>12/11 11:30</code>, 去年より前なら<code>2025/11/20</code>の形で出します.</p>
+        <p>ほかのソフトが今のフォルダーにファイルを置くと, すぐ一覧に出し, 入った行を少し光らせます. ネットワーク上のフォルダーでは, Windowsからの知らせが来ないことがあるので, 棚で操作したあとに読み直します.</p>
+
+        <h2 id="filter">名前で絞り込む</h2>
+        <p>一覧で文字を打ち始めると絞り込みの欄が出て, フォーカスがその欄へ移り, 一覧が打った文字に合うものだけになります. ローマ字で打つと, 漢字やかなの名前にも合います(例: <code>mitsu</code>で「見積」, <code>kaigi</code>で「会議」). 一覧で<kbd>Space</kbd>を押すと中身を出しますが(下の「中身を見る」), 絞り込みの欄で打っている間の<kbd>Space</kbd>は, 空白の文字として欄に入ります. 中身を見るときは, <kbd>↓</kbd>で一覧へ戻ってから<kbd>Space</kbd>を押します.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>キー</th><th>動き</th></tr></thead>
+            <tbody>
+              <tr><td><kbd>↓</kbd></td><td>絞り込みの欄から一覧へ移る</td></tr>
+              <tr><td><kbd>Esc</kbd></td><td>絞り込みを消す</td></tr>
+              <tr><td><kbd>Backspace</kbd></td><td>1文字消す. 欄が空なら上の階層へ</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>絞り込んだままフォルダーに入ると, 絞り込みを消して中身を全部出します.</p>
+
+        <h2 id="preview">中身を見る</h2>
+        <p>ファイルを選んで<kbd>Space</kbd>を押すと, 窓の上に一回り小さく中身を出します. 出せるのは, Excel(xlsx, xlsm), PowerPoint(pptx), PDF, 画像(png, jpg, gif, bmp, tif, ico, webp)です.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>キー</th><th>動き</th></tr></thead>
+            <tbody>
+              <tr><td><kbd>↑</kbd>/<kbd>↓</kbd></td><td>前後のファイルの中身に切り替える</td></tr>
+              <tr><td><kbd>←</kbd>/<kbd>→</kbd></td><td>Excelのシート, PDFのページを切り替える</td></tr>
+              <tr><td><kbd>Enter</kbd></td><td>中身を閉じて, そのファイルを既定のソフトで開く</td></tr>
+              <tr><td><kbd>Space</kbd>, <kbd>Esc</kbd></td><td>閉じる</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Excelは, 下にシート名を並べ, 数は書式を当てずに出します. PDFは, 下に<code>Page 2 of 12</code>のようにページ番号を出します. PowerPointは, ファイルの中にある1枚目の縮小画像だけを出します.</p>
+        <p>秘密度ラベルで暗号化されたファイルと, Box Driveのオンライン専用のファイルは, 中身を出さず, 出せない理由と<kbd>Enter</kbd>で開けることを出します. オンライン専用のファイルは, 中を読むとダウンロードが始まるため, 棚は読みません.</p>
+
+        <h2 id="fileops">ファイルの操作</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>キー</th><th>動き</th></tr></thead>
+            <tbody>
+              <tr><td><code>Ctrl+C</code>/<code>Ctrl+X</code>/<code>Ctrl+V</code></td><td>コピー, 切り取り, 貼り付け. エクスプローラーとの間でも使える</td></tr>
+              <tr><td><code>Ctrl+Shift+C</code></td><td>選んだファイルのパスを文字としてコピーする</td></tr>
+              <tr><td><kbd>F2</kbd></td><td>名前を変える. <kbd>Enter</kbd>で決め, <kbd>Esc</kbd>で取りやめる</td></tr>
+              <tr><td><code>Ctrl+Shift+N</code></td><td>新しいフォルダーを作る</td></tr>
+              <tr><td><kbd>Del</kbd></td><td>ごみ箱へ移す</td></tr>
+              <tr><td><code>Ctrl+Z</code></td><td>元に戻す(下の「元に戻す」)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>消すのは<kbd>Del</kbd>だけで, いつもごみ箱へ移します. <kbd>Shift</kbd>+<kbd>Del</kbd>には何も割り当てていないので, ごみ箱を通さずに消すことはありません. ごみ箱のない場所(ネットワークドライブなど)で<kbd>Del</kbd>を押すと, 何も消さずに<code>No Recycle Bin on this drive · nothing was deleted</code>と出します.</p>
+        <p>貼る先に同じ名前のファイルがあると, コピーの前にぶつかるファイルを全部数えて一覧で出し, 1回だけ聞きます. <code>Replace all</code>は上書き, <code>Keep both</code>は<code>名前 (2).拡張子</code>の名前で置く, <code>Skip these</code>はぶつかるファイルだけ飛ばす, <code>Cancel</code>は何もしません.</p>
+        <p>0.5秒以上かかるコピーと移動は, 画面の右下に進み具合を出します. 何件目か, 大きさ, 残りの時間が出て, <code>Cancel</code>で止められます. 窓を閉じても見え, 終わると3秒で消えます.</p>
+
+        <h3 id="undo">元に戻す</h3>
+        <p><code>Ctrl+Z</code>を押すと, コピー, 移動, 名前の変更, ごみ箱へ移す操作を, 新しい順に戻します. 棚が動いている間なら何回でも戻せます. 新しいフォルダーを作る操作は戻せません.</p>
+        <p>戻す操作の記録は, 左右の欄ごとに分かれています. <code>Ctrl+Z</code>で戻すのは, 押したときにフォーカスのある欄で行った操作だけです. 例えば, 左の欄で名前を変えてから右の欄へ移って<code>Ctrl+Z</code>を押しても, 名前の変更は戻りません. 左の欄へ戻って<code>Ctrl+Z</code>を押すと戻ります. 左右の間の矢印で送った操作は, 矢印を押したときにフォーカスのあった欄の記録に入ります. 左の欄でファイルを選んで<kbd>Ctrl</kbd>+<kbd>→</kbd>で右へコピーしたなら, 左の欄で<code>Ctrl+Z</code>を押すと戻ります.</p>
+        <p>同じ名前の画面で<code>Replace all</code>を選んで上書きした操作は, 上書きされたファイルを元に戻せないので, 操作ごと戻しません. その操作の番で<code>Ctrl+Z</code>を押すと<code>Undo is not available: files were replaced</code>と出し, 次の<code>Ctrl+Z</code>ではその前の操作を戻します. 戻す対象が見つからない, 戻す先に同じ名前があるなどで1件も戻せなかったときは<code>Nothing was undone: &lt;N&gt; skipped</code>, 一部だけ戻せたときは<code>Undid: …(&lt;N&gt; skipped)</code>と出します.</p>
+
+        <h3 id="drag">ドラッグ</h3>
+        <p>一覧の行をメールやTeamsの窓へドラッグすると, 添付できます. ほかのソフトから棚の一覧へドラッグしたファイルは, エクスプローラーと同じく, 同じドライブなら移動, 別のドライブならコピーします. <kbd>Ctrl</kbd>を押しながら離すとコピー, <kbd>Shift</kbd>を押しながら離すと移動です.</p>
+
+        <h3 id="rightclick">右クリック</h3>
+        <p>右クリック(または<kbd>アプリケーション</kbd>キー, <kbd>Shift</kbd>+<kbd>F10</kbd>)で出るメニューには, 棚の操作と, 設定で選んだWindowsの項目だけを出します. エクスプローラーの項目を全部は出しません.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>右クリックした所</th><th>棚の操作</th></tr></thead>
+            <tbody>
+              <tr><td>ファイル</td><td><code>Open</code>, <code>Copy</code>, <code>Cut</code>, <code>Copy path</code>, <code>Rename</code>, <code>Delete</code></td></tr>
+              <tr><td>フォルダー</td><td>上に<code>Open in new window</code>を足したもの</td></tr>
+              <tr><td>複数のファイル</td><td><code>Copy</code>, <code>Cut</code>, <code>Copy path</code>, <code>Delete</code></td></tr>
+              <tr><td>一覧の空いた所</td><td><code>Paste</code>, <code>New folder</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Windowsの項目(エクスプローラーの右クリックに出る, 秘密度ラベルを付ける項目や, 自分で入れたソフトの項目など)を出すには, 設定の画面の<code>Right-click</code>で足します(下の「設定」).</p>
+
+        <h2 id="pane">右の窓</h2>
+        <p>一覧で<kbd>Tab</kbd>を押すと, 窓の右にもう1つの欄(ここでは右の窓と呼ぶ)を出します. 右の窓にはFavoritesの一覧とパスの欄が出るので, 選ぶかパスを打って, 右に開くフォルダーを決めます. 左右に並べても一覧が狭くなりすぎないよう, 窓の内側が900pxより狭ければ960pxに広げます. 右の窓を閉じると元の幅に戻します. 右の窓を出している間に窓の大きさを自分で変えたときは, 閉じても戻しません.</p>
+        <p>左右の欄の間の帯には, →(左から右へ送る)と←(右から左へ取り込む)のボタンがあります. →は左の欄で選んだファイルを右のフォルダーへ, ←は右の欄で選んだファイルを左のフォルダーへ送ります. 押すとコピーし, <kbd>Shift</kbd>を押しながら押すと移動します. 送ったあとも右の窓は閉じません.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>キー</th><th>動き</th></tr></thead>
+            <tbody>
+              <tr><td><kbd>Tab</kbd></td><td>一覧にいるとき, 右の窓を出す. 出ていれば左右の欄を行き来する(パスの欄では補完になる)</td></tr>
+              <tr><td><kbd>Ctrl</kbd>+<kbd>→</kbd>/<kbd>Ctrl</kbd>+<kbd>←</kbd></td><td>選んだファイルを矢印の向きへコピーする. <kbd>Shift</kbd>を足すと移動</td></tr>
+              <tr><td><kbd>Ctrl</kbd>+<kbd>Tab</kbd></td><td>右の窓のタブ(フォルダーと<code>Pocket</code>)を切り替える</td></tr>
+              <tr><td><kbd>Esc</kbd></td><td>右の窓を閉じる(絞り込みをしていないとき). タブの並びの右端の×でも閉じる</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>右の窓の上には2つのタブがあります. 左のタブには右に開いているフォルダーの名前, 右のタブには<code>Pocket</code>と件数が出ます.</p>
+
+        <h2 id="pocket">ポケット</h2>
+        <p>ポケットは, あちこちのフォルダーにあるファイルを一時的に集めておく場所です. 集めたファイルを, 最後に1つのフォルダーへまとめて貼れます. ポケットに入れてもファイルはコピーせず, 場所を覚えるだけです. フォルダーも入れられます.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>操作</th><th>動き</th></tr></thead>
+            <tbody>
+              <tr><td><code>Ctrl+P</code></td><td>選んだファイルをポケットに入れる. どの欄でも使え, 右の窓は切り替えない</td></tr>
+              <tr><td><code>Pocket</code>のタブを出して→</td><td>左の欄(フォルダーの一覧)で選んだファイルをポケットに入れる</td></tr>
+              <tr><td><code>Pocket</code>のタブを出して←</td><td>ポケットで選んだものを左のフォルダーへコピーする. <kbd>Shift</kbd>を押しながらなら移動</td></tr>
+              <tr><td><code>Ctrl+Shift+V</code></td><td>ポケットの中身を全部, 今のフォルダーへコピーする. <code>Pocket</code>のタブにフォーカスがあるときは左のフォルダーへ</td></tr>
+              <tr><td>ポケットで<kbd>Del</kbd></td><td>選んだものをポケットから外す(ファイルは消えない)</td></tr>
+              <tr><td><code>Clear</code>のボタン, ポケットで<code>Ctrl+A</code>→<kbd>Del</kbd></td><td>ポケットを空にする</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>ポケットは棚全体で1つで, どの窓にも同じ中身が出ます. 貼ったあとも中身は残るので, 続けて別のフォルダーにも貼れます. 移動で貼ったものは, 場所を移動先に書き換えて残します. 移動を<code>Ctrl+Z</code>で戻すと, 場所も元に戻します. すでにポケットにあるものを入れても増えず, <code>Already in Pocket</code>と出ます.</p>
+        <p>元の場所からファイルが消えると, 薄くして<code>Not found</code>と出し, ポケットに残します. 貼るときは飛ばします. 外すのは自分で(<kbd>Del</kbd>).</p>
+        <p>ポケットの中身は, 棚が動いている間だけ覚えます. トレイの<code>Exit</code>, サインアウト, 再起動で消えます.</p>
+
+        <h2 id="favorites">Favorites</h2>
+        <p>Favoritesは, よく使うフォルダーの一覧です. エクスプローラーのクイックアクセスにあたります. Favoritesを読むときにネットワークにはつなぎにいかないので, つながらないフォルダーを登録しても一覧はすぐ出ます.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>操作</th><th>動き</th></tr></thead>
+            <tbody>
+              <tr><td><code>Ctrl+D</code></td><td>今のフォルダーをFavoritesに足す</td></tr>
+              <tr><td>パスの欄を押す, <code>Ctrl+L</code></td><td>パスの欄の下にFavoritesを出す. 打つと絞り込める</td></tr>
+              <tr><td>パスの欄の左の☆</td><td>窓の左にFavoritesの欄を出す. 選ぶと閉じる</td></tr>
+              <tr><td><kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>Alt</kbd>+<kbd>↓</kbd></td><td>選んだ行を上下に動かす</td></tr>
+              <tr><td>行の右端の×, <kbd>Del</kbd></td><td>Favoritesから外す(確かめてから外す. フォルダーは消えない)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>足した順に並びます. 並べ替えは<kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>Alt</kbd>+<kbd>↓</kbd>か, 設定の画面の<code>Favorites</code>で行います.</p>
+
+        <h2 id="settings">設定</h2>
+        <p>設定の画面は, トレイのアイコンを右クリックして<code>Settings</code>を選ぶか, <code>Tana.exe --settings</code>で開きます. 変えるとすぐ反映します. 下の<code>Open config file</code>で設定ファイルを開けます.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>区分</th><th>変えられること</th></tr></thead>
+            <tbody>
+              <tr><td><code>General</code></td><td>テーマ(<code>Same as Windows</code>/<code>Light</code>/<code>Dark</code>), 設定の画面とトレイのメニューの言語(英語, 日本語), <code>Start with Windows</code>(Windowsの起動時に棚を始める)</td></tr>
+              <tr><td><code>Favorites</code></td><td>Favoritesの並べ替えと外す</td></tr>
+              <tr><td><code>Right-click</code></td><td>右クリックに出すWindowsの項目. <code>Add…</code>で見本にするファイルを1つ選ぶと, そのファイルをエクスプローラーで右クリックしたときのWindowsの項目が並ぶので, チェックを付けて足す(出る項目はファイルの種類で変わるので, 見本のファイルで選ぶ). 足してある項目は薄く<code>added</code>と出る</td></tr>
+              <tr><td><code>Box</code></td><td>Boxのフォルダーと, Box Driveのデータのフォルダー. 空なら棚が探す</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Boxのフォルダーは, 設定に書いた場所, Box Driveの<code>sync_root_folder.txt</code>, <code>%USERPROFILE%\Box</code>の順で探します. 開いたフォルダーがその下にあればBoxのフォルダーとして扱います.</p>
+        <p>設定ファイルは<code>%APPDATA%\Tana\config.toml</code>です. 棚が知らない表やキーを書いても, 設定の画面で保存したときにそのまま残します.</p>
+        <div class="codeblock">
+          <button class="copy-btn" type="button">コピー</button>
+          <pre><code>[general]
+theme = "auto"      # "auto"(Windowsに合わせる), "light", "dark"
+language = "auto"   # "auto", "en", "ja"
+
+[favorites]
+folders = ['C:\Users\me\Downloads', 'C:\Users\me\Box\案件']
+
+[context_menu]
+windows = ["Open with"]     # 出すWindowsの項目. 名前がこの文字で始まる項目を, この順で出す(大文字と小文字は区別しない)
+
+[box]
+folder = ""         # 空なら探す
+data_folder = ""    # 空なら%LOCALAPPDATA%\Box\Box\data</code></pre>
+        </div>
+
+        <h2 id="hikidashi">hikidashiから使う</h2>
+        <p>この節の設定は, hikidashi v1(まだ公開していない次の版)で使う形です. 今のhikidashi(v0.2)には<code>[open] folder</code>とスクリプトの<code>@hikidashi.for</code>がありません. v0.2では<code>[[open_with]]</code>だけを書くと, フォルダーの行の→の「別のアプリで開く」から棚で開けます. 書き方はv1を出すときに変わることがあります. <code>Tana.exe --pocket</code>はhikidashiと関係なく, コマンドから直接呼べます.</p>
+
+        <h3 id="hk-open">hikidashiで開いたフォルダーを棚で開く</h3>
+        <p>hikidashiの設定ファイルで, フォルダーを<kbd>Enter</kbd>で開くアプリに棚を指定します. hikidashiでフォルダーを開くたびに, 棚の新しい窓が開きます.</p>
+        <div class="codeblock">
+          <button class="copy-btn" type="button">コピー</button>
+          <pre><code>[[open_with]]
+name = "Tana"
+exe = 'C:\Users\me\tana\bin\Tana.exe'
+
+[open]
+folder = "Tana"</code></pre>
+        </div>
+
+        <h3 id="hk-pocket">hikidashiの検索結果をポケットに入れる</h3>
+        <p><code>Tana.exe --pocket &lt;パス&gt;...</code>を実行すると, 渡したファイルとフォルダーをポケットに入れます. 窓は開きません. 棚が動いていなければ起動します. 棚の窓があれば, 最後に使った窓の下の帯に出し, 窓がなければ画面の右下に<code>Added 3 items to Tana's Pocket</code>(設定の言語が日本語なら「棚のポケットに入れました(3件)」)と数秒出します.</p>
+        <p>hikidashiの行の→のメニューに足すには, 次のスクリプトを<code>%APPDATA%\Hikidashi\scripts</code>に置きます(例: <code>tana-pocket.ps1</code>). <code>Tana.exe</code>のパスは, cloneした場所に合わせて直してください.</p>
+        <div class="codeblock">
+          <button class="copy-btn" type="button">コピー</button>
+          <pre><code># @hikidashi.title  Put in Tana's Pocket
+# @hikidashi.for  file
+# @hikidashi.wait  start
+param([string]$Path)
+&amp; "$env:USERPROFILE\tana\bin\Tana.exe" --pocket $Path</code></pre>
+        </div>
+        <p>フォルダーの行にも出すには, <code>@hikidashi.for  folder</code>にした同じスクリプトをもう1つ置きます.</p>
+
+        <h2 id="trouble">困ったとき</h2>
+        <p>ログは<code>%LOCALAPPDATA%\Tana\tana.log</code>にあります. 窓が1秒以上応答しなかったときも, ここに記録します. 動きがおかしいときは, このファイルに何が起きたかが残っています.</p>
+      </article>
+    </main>
+
+    <aside class="docs-toc" aria-label="このページの目次">
+      <nav class="toc">
+        <p class="toc__title"><svg class="toc__icon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M1 2.5h10M1 6h7M1 9.5h9"/></svg>このページの内容</p>
+        <ul>
+          <li><a href="#start">起動と窓</a></li>
+          <li><a href="#move">フォルダーを移る</a></li>
+          <li><a href="#list">一覧</a></li>
+          <li><a href="#filter">名前で絞り込む</a></li>
+          <li><a href="#preview">中身を見る</a></li>
+          <li><a href="#fileops">ファイルの操作</a></li>
+          <li class="toc__sub"><a href="#undo">元に戻す</a></li>
+          <li class="toc__sub"><a href="#drag">ドラッグ</a></li>
+          <li class="toc__sub"><a href="#rightclick">右クリック</a></li>
+          <li><a href="#pane">右の窓</a></li>
+          <li><a href="#pocket">ポケット</a></li>
+          <li><a href="#favorites">Favorites</a></li>
+          <li><a href="#settings">設定</a></li>
+          <li><a href="#hikidashi">hikidashiから使う</a></li>
+          <li class="toc__sub"><a href="#hk-open">hikidashiで開いたフォルダーを棚で開く</a></li>
+          <li class="toc__sub"><a href="#hk-pocket">hikidashiの検索結果をポケットに入れる</a></li>
+          <li><a href="#trouble">困ったとき</a></li>
+        </ul>
+      </nav>
+    </aside>
+  </div>
+
+  <footer class="site-footer site-footer--docs">
+    <div class="docs-header__inner">
+      <div class="footer-grid">
+        <div><h4>Tana</h4><ul><li><a href="index.html">Tanaとは</a></li><li><a href="https://github.com/maonthemoon/tana" target="_blank" rel="noopener">ソースコード</a></li></ul></div>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
