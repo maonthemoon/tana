@@ -240,12 +240,13 @@ function Get-PixelColor([int]$X, [int]$Y) {
     finally { $bmp.Dispose() }
 }
 
-# 判定. 失敗したら, そのときの窓の一覧と画面を残す
+# 判定. 失敗したら, そのときの窓の一覧と画面と, アプリのログの最後を残す
 function Check([string]$Name, [bool]$Ok) {
     if ($Ok) { Write-Host "PASS $Name"; return }
     Write-Host "FAIL $Name"
     Write-Host ("  窓: " + ((Get-AppWindows | ForEach-Object { $_.ToString() }) -join " / "))
     try { Write-Host ("  画面: " + (Split-Path -Leaf (Save-Screen "FAIL_$Name"))) } catch { Write-Host "  画面を保存できません: $_" }
+    try { Write-FailLog } catch { Write-Host "  ログを読めません: $_" }
     $script:E2EFailed++
 }
 
@@ -285,12 +286,41 @@ function Get-CaseLog {
     if ($l.Length -ge $script:E2ECaseLogStart) { $l.Substring($script:E2ECaseLogStart) } else { $l }
 }
 
+# ケースがふだんと別の場所のログを使うとき(設定のフォルダーを変えて起動するなど)に, ケースの中で呼ぶ.
+# 落ちたときに, このログの最後も出す. ケースの終わりに忘れる.
+#   Add-E2ECaseLog (Join-Path $fixture "appdata\MyApp\app.log")
+function Add-E2ECaseLog([string]$Path) { $script:E2ECaseLogs = @($script:E2ECaseLogs) + $Path }
+
+# 落ちたときに, ケースの始まりから後のログの最後の12行を出す(Checkが呼ぶ). ケースごとに最初の失敗だけ.
+# 落ちた場所にログがないと, 原因を推測で直して1往復増えるため. "  ログ: "の行は remote-e2e.sh が拾う
+function Write-FailLog {
+    if ($script:E2EFailLogShown) { return }
+    $logs = @()
+    if ($script:E2ELogPath) { $logs += , @($script:E2ELogPath, (Get-CaseLog)) }
+    foreach ($p in @($script:E2ECaseLogs | Where-Object { $_ })) {
+        $logs += , @($p, $(if (Test-Path $p) { Get-Content $p -Raw } else { "" }))
+    }
+    foreach ($l in $logs) {
+        $lines = @("$($l[1])" -split '\r?\n' | Where-Object { $_.Trim() })
+        if ($lines.Count -eq 0) { Write-Host "  ログ: ($($l[0]) にこのケースの行がない)"; continue }
+        Write-Host "  ログ: $($l[0]) の最後"
+        $lines | Select-Object -Last 12 | ForEach-Object {
+            Write-Host ("  ログ:   " + $(if ($_.Length -gt 200) { $_.Substring(0, 200) + "…" } else { $_ }))
+        }
+    }
+    # ケースの外(起動の確認など)では, 毎回出す
+    $script:E2EFailLogShown = [bool]$script:E2EInCase
+}
+
 # 1つの確認のまとまり. 例外が出ても次のまとまりに進む. Resetで次に持ち越さない状態に戻す.
 # Select-E2ECasesで選ばれていないケースは回さない
 function Invoke-Case([string]$Name, [scriptblock]$Body, [scriptblock]$Reset = $null) {
     $script:E2ESeen += ($Name.Trim() -split '\s+')[0]
     if (-not (Test-E2ECase $Name)) { $script:E2ESkipped++; return }
     $script:E2ECaseLogStart = (Get-E2EFullLog).Length
+    $script:E2EInCase = $true
+    $script:E2EFailLogShown = $false
+    $script:E2ECaseLogs = @()
     $before = if ($script:E2ECleanupProcs) { Get-E2ECleanupPids } else { @() }
     try { & $Body }
     catch { Check "$Name (例外: $_)" $false }
@@ -305,6 +335,9 @@ function Invoke-Case([string]$Name, [scriptblock]$Body, [scriptblock]$Reset = $n
             }
         }
         $script:E2ECaseLogStart = 0
+        $script:E2EInCase = $false
+        $script:E2EFailLogShown = $false
+        $script:E2ECaseLogs = @()
     }
 }
 
