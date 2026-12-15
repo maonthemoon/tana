@@ -322,10 +322,15 @@ impl Window {
     }
 
     pub(super) fn paste_from_pocket(&self, hwnd: HWND, selected: Option<&Selection>, operation: Operation) {
+        self.paste_from_pocket_for(self, hwnd, selected, operation);
+    }
+
+    /// ポケットの中身を`self`のフォルダーへ貼る. 元に戻す記録と結果の知らせは`owner`(押したときにフォーカスのあった欄)のものにする(F108).
+    pub(super) fn paste_from_pocket_for(&self, owner: &Self, owner_hwnd: HWND, selected: Option<&Selection>, operation: Operation) {
         let selected = selected.map(|selection| with_items(|items| items.iter()
             .filter(|item| selection.contains(&item.path)).map(|item| item.revision).collect()));
         check_items(Some(Paste {
-            hwnd: hwnd.0 as usize, pane: self.pane_id, visit: self.visit.get(),
+            hwnd: owner_hwnd.0 as usize, pane: owner.pane_id, visit: owner.visit.get(),
             destination: self.view.borrow().folder().to_path_buf(), operation, selected,
         }));
     }
@@ -413,12 +418,8 @@ impl Window {
                     self.request_clipboard(hwnd, clipboard::Request::SetFiles(paths, Operation::Copy));
                 }
             }
-            (VK_Z, true, false) => {
-                let root = self.root(hwnd);
-                if let Some(left) = window_of(root) {
-                    left.undo_operation(root);
-                }
-            }
+            // ポケットで行った操作(←, Ctrl+Shift+V)だけを戻す. 左の欄の操作は左で戻す(F108).
+            (VK_Z, true, false) => self.undo_operation(hwnd),
             _ => return false,
         }
         true

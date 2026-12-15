@@ -215,7 +215,7 @@
 
         <h3 id="undo">元に戻す</h3>
         <p><code>Ctrl+Z</code>を押すと, コピー, 移動, 名前の変更, ごみ箱へ移す操作を, 新しい順に戻します. 棚が動いている間なら何回でも戻せます. 新しいフォルダーを作る操作は戻せません.</p>
-        <p>戻す操作の記録は, 左右の欄ごとに分かれています. <code>Ctrl+Z</code>で戻すのは, 押したときにフォーカスのある欄で行った操作だけです. 例えば, 左の欄で名前を変えてから右の欄へ移って<code>Ctrl+Z</code>を押しても, 名前の変更は戻りません. 左の欄へ戻って<code>Ctrl+Z</code>を押すと戻ります. 左右の間の矢印で送った操作は, 矢印を押したときにフォーカスのあった欄の記録に入ります. 左の欄でファイルを選んで<kbd>Ctrl</kbd>+<kbd>→</kbd>で右へコピーしたなら, 左の欄で<code>Ctrl+Z</code>を押すと戻ります.</p>
+        <p>戻す操作の記録は, 左右の欄ごとに分かれています. <code>Ctrl+Z</code>で戻すのは, 押したときにフォーカスのある欄で行った操作だけです. 例えば, 左の欄で名前を変えてから右の欄へ移って<code>Ctrl+Z</code>を押しても, 名前の変更は戻りません. 左の欄へ戻って<code>Ctrl+Z</code>を押すと戻ります. 左右の間の矢印で送った操作は, 矢印を押したときにフォーカスのあった欄の記録に入ります. 左の欄でファイルを選んで<kbd>Ctrl</kbd>+<kbd>→</kbd>で右へコピーしたなら, 左の欄で<code>Ctrl+Z</code>を押すと戻ります. 帯のボタンを押してもフォーカスは動かないので, ボタンで送った操作も, そのときフォーカスのあった欄の記録に入ります. <code>Pocket</code>のタブで貼った操作(←, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>)は<code>Pocket</code>のタブの記録に入り, <code>Pocket</code>のタブで<code>Ctrl+Z</code>を押すと戻ります.</p>
         <p>同じ名前の画面で<code>Replace all</code>を選んで上書きした操作は, 上書きされたファイルを元に戻せないので, 操作ごと戻しません. その操作の番で<code>Ctrl+Z</code>を押すと<code>Undo is not available: files were replaced</code>と出し, 次の<code>Ctrl+Z</code>ではその前の操作を戻します. 戻す対象が見つからない, 戻す先に同じ名前があるなどで1件も戻せなかったときは<code>Nothing was undone: &lt;N&gt; skipped</code>, 一部だけ戻せたときは<code>Undid: …(&lt;N&gt; skipped)</code>と出します.</p>
 
         <h3 id="drag">ドラッグ</h3>

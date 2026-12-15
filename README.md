@@ -58,6 +58,6 @@ cloneしたフォルダーの`bin\Tana.exe`を起動します. ダウンロー�
 
 タスクトレイのアイコンを右クリックして`Settings`を選ぶと, 設定の画面が開きます. テーマ, 設定の画面の言語, Windowsの起動時に始めるか, Favorites, 右クリックに出すWindowsの項目, Boxのフォルダーの場所を変えられます. 設定は`%APPDATA%\Tana\config.toml`に書かれます.
 
-## 使っているライブラリ
+## ライセンス
 
-使っているライブラリの著作権表示と許諾文は`THIRD-PARTY-NOTICES.txt`にあります.
+MITライセンスです(`LICENSE`). 使っているライブラリの著作権表示と許諾文は`THIRD-PARTY-NOTICES.txt`にあります.

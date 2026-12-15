@@ -317,7 +317,7 @@ impl Window {
             (VK_V, true, true) if list && (self.has_visible_folder() || self.pocket.get()) => {
                 if !repeat {
                     if self.pocket.get() {
-                        left.paste_from_pocket(root, None, Operation::Copy);
+                        left.paste_from_pocket_for(self, hwnd, None, Operation::Copy);
                     } else {
                         self.paste_from_pocket(hwnd, None, Operation::Copy);
                     }
@@ -383,11 +383,13 @@ impl Window {
         let right_hwnd = self.right_handle();
         let Some(right) = window_of(right_hwnd) else { return };
         let operation = if moving { Operation::Move } else { Operation::Copy };
+        // 元に戻す記録は, 押したときにフォーカスのあった欄のものにする(F108). 帯のボタンを押してもフォーカスは動かない.
+        let (owner, owner_hwnd) = if GetFocus() == right_hwnd { (right.as_ref(), right_hwnd) } else { (self, hwnd) };
         if right.pocket.get() {
             if send_right {
                 self.add_selection_to_pocket(hwnd);
             } else {
-                self.paste_from_pocket(hwnd, Some(&right.pocket_view.borrow().selection), operation);
+                self.paste_from_pocket_for(owner, owner_hwnd, Some(&right.pocket_view.borrow().selection), operation);
             }
             return;
         }
@@ -396,13 +398,13 @@ impl Window {
         if !enabled {
             return;
         }
-        let (source, destination, source_hwnd) = if send_right { (self, right.as_ref(), hwnd) } else { (right.as_ref(), self, right_hwnd) };
+        let (source, destination) = if send_right { (self, right.as_ref()) } else { (right.as_ref(), self) };
         let sources = source.view.borrow().selected_paths();
         let destination = destination.view.borrow().folder().to_path_buf();
         let direction = if send_right { "right" } else { "left" };
         let verb = if moving { "move" } else { "copy" };
         diag::log(&format!("pane: send {direction} {} {verb}", sources.len()));
-        source.queue_pane_transfer(source_hwnd, fileops::Job { sources, destination, operation });
+        owner.queue_pane_transfer(owner_hwnd, fileops::Job { sources, destination, operation });
     }
 
     pub(super) unsafe fn split_click(&self, hwnd: HWND, x: i32, y: i32) -> bool {

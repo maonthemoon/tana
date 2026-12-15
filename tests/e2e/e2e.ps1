@@ -1769,6 +1769,15 @@ folders = ['$right', '$right2']
     }
     Check "26 Tabで右の一覧へ移り, コピーと移動の結果が一覧に出る" $focused
     if (-not $focused) { return }
+    # 左で送った操作は左の欄の記録なので, 右の欄でCtrl+Zを押しても戻らない(F108).
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Z, $VK.Ctrl)
+    $kept = Wait-Until { (Get-LogFrom $offset) -cmatch ($timePattern + 'status: \d+ Nothing to undo\r?$') }
+    Check "26 右の欄でCtrl+Zを押しても左で送ったコピーと移動は戻らない" (
+        $kept -and (Test-Path -LiteralPath (Join-Path $right "b.txt") -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $right "a.txt") -PathType Leaf) -and
+        (Get-LogFrom $offset) -cnotmatch ($timePattern + 'undo: (copy|move) ')
+    )
 
     [E2E]::Press(0x24) # Home
     $selected = Wait-Until { (Get-ListingView right) -cmatch ' sel=a\.txt rows=' }
