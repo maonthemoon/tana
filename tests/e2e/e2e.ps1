@@ -1906,7 +1906,7 @@ folders = ['$p2']
     $missing = Wait-Until {
         $lines = Get-LogFrom $offset
         (Get-LogFrom $missingOffset) -cmatch ($timePattern + 'pocket: missing ' + [regex]::Escape($y) + ' 1\r?$') -and
-        $lines -cmatch ($timePattern + 'view: pocket rows=x\.txt\|sub\|y\.txt missing=y\.txt\r?$') -and
+        $lines -cmatch ($timePattern + 'view: pocket rows=x\.txt\|sub\|y\.txt missing=y\.txt moved=\r?$') -and
         $lines -cmatch $clearPattern
     }
     Check "27 Pocketを出すと元から消したy.txtにNot foundの印が付く" $missing
@@ -1946,11 +1946,36 @@ folders = ['$p2']
         $lines = Get-LogFrom $offset
         $move = [regex]::Match($lines, $movePattern)
         $move.Success -and
-        $lines.Substring($move.Index + $move.Length) -cmatch ($timePattern + 'view: pocket rows=x\.txt\|sub\|y\.txt missing=y\.txt\r?$') -and
+        $lines.Substring($move.Index + $move.Length) -cmatch ($timePattern + 'view: pocket rows=x\.txt\|sub\|y\.txt missing=y\.txt moved=x\.txt\r?$') -and
         (Test-Path -LiteralPath $movedX -PathType Leaf) -and -not (Test-Path -LiteralPath $x)
     }
     Check "27 Ctrl+Shift+←でx.txtをp2へ移しPocketも移動先を指す" $moved
     if (-not $moved) { return }
+    # 移動を元に戻すと, ポケットの場所も元に戻り, (moved)の印が外れる(F107, F111). 確かめたら移し直して続ける.
+    $offset = Get-LogEnd
+    [E2E]::Press($VK.Z, $VK.Ctrl)
+    $undoPattern = $timePattern + 'pocket: moved ' + [regex]::Escape($movedX) + ' -> ' + [regex]::Escape($x) + '\r?$'
+    $undone = Wait-Until {
+        $lines = Get-LogFrom $offset
+        $back = [regex]::Match($lines, $undoPattern)
+        $back.Success -and
+        $lines.Substring($back.Index + $back.Length) -cmatch ($timePattern + 'view: pocket rows=x\.txt\|sub\|y\.txt missing=y\.txt moved=\r?$') -and
+        (Test-Path -LiteralPath $x -PathType Leaf) -and -not (Test-Path -LiteralPath $movedX)
+    }
+    Check "27 Ctrl+Zで移動を戻すとPocketも元の場所を指し(moved)が外れる" $undone
+    if (-not $undone) { return }
+    $offset = Get-LogEnd
+    [E2E]::Press(0x24) # Home
+    [E2E]::Press($VK.Left, $VK.Ctrl, $VK.Shift)
+    $movedAgain = Wait-Until {
+        $lines = Get-LogFrom $offset
+        $move = [regex]::Match($lines, $movePattern)
+        $move.Success -and
+        $lines.Substring($move.Index + $move.Length) -cmatch ($timePattern + 'view: pocket rows=x\.txt\|sub\|y\.txt missing=y\.txt moved=x\.txt\r?$') -and
+        (Test-Path -LiteralPath $movedX -PathType Leaf)
+    }
+    Check "27 もう一度Ctrl+Shift+←でx.txtをp2へ移す" $movedAgain
+    if (-not $movedAgain) { return }
     # 裏のフォルダーにx.txtが増えても, ポケットを出したままなら同じ行を描き直さない.
     $offset = Get-LogEnd
     Start-Sleep -Seconds 2
@@ -1994,7 +2019,7 @@ folders = ['$p2']
     Check "27 Clearで確かめずにすべて外す" (Wait-Until {
         $lines = Get-LogFrom $offset
         $lines -cmatch ($timePattern + 'pocket: clear\r?$') -and
-        $lines -cmatch ($timePattern + 'view: pocket rows= missing=\r?$')
+        $lines -cmatch ($timePattern + 'view: pocket rows= missing= moved=\r?$')
     })
 } $reset
 

@@ -358,7 +358,8 @@ unsafe fn draw_pocket(hdc: HDC, client: RECT, dpi: u32, pane: &Window) {
             if view.logged.as_ref() != Some(&rows) {
                 let names = items.iter().map(|item| item.name()).collect::<Vec<_>>().join("|");
                 let missing = items.iter().filter(|item| item.missing).map(|item| item.name()).collect::<Vec<_>>().join("|");
-                super::diag::log(&format!("view: pocket rows={names} missing={missing}"));
+                let moved = items.iter().filter(|item| item.moved).map(|item| item.name()).collect::<Vec<_>>().join("|");
+                super::diag::log(&format!("view: pocket rows={names} missing={missing} moved={moved}"));
                 view.logged = Some(rows);
             }
         }

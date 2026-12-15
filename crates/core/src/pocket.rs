@@ -14,7 +14,9 @@ pub struct PocketItem {
     pub folder: bool,
     /// 元のフォルダーの名前. 移動で貼ったら移動先のフォルダーの名前.
     pub origin: String,
-    /// 移動で貼って場所が変わった(F58).
+    /// ポケットに入れたときのフルパス. `moved`を決めるのに使う.
+    pub added: OsString,
+    /// 移動で貼って, 入れたときと違う場所にある(F58). 移動を元に戻して入れた場所へ帰ったら外す(F107, F111).
     pub moved: bool,
     /// 確かめたときに見つからなかった(F59).
     pub missing: bool,
@@ -25,7 +27,7 @@ pub struct PocketItem {
 impl PocketItem {
     fn new(path: OsString, folder: bool, revision: u64) -> Self {
         let origin = parent_name(&path.to_string_lossy());
-        Self { path, folder, origin, moved: false, missing: false, revision }
+        Self { added: path.clone(), path, folder, origin, moved: false, missing: false, revision }
     }
 
     pub fn name(&self) -> String {
@@ -166,7 +168,7 @@ impl Pocket {
             let Some(pair) = pair else { continue };
             item.path = pair.destination.clone();
             item.origin = parent_name(&pair.destination.to_string_lossy());
-            item.moved = true;
+            item.moved = key(&item.path) != key(&item.added);
             item.missing = false;
             self.revision += 1;
             item.revision = self.revision;
@@ -356,6 +358,33 @@ mod tests {
         assert_eq!(items[2].subtitle(), "from p2 (moved) · folder");
         assert_eq!(pocket.position(OsStr::new("C:\\p2\\x.txt")), Some(0));
         assert_eq!(pocket.position(OsStr::new("C:\\p1\\x.txt")), None);
+    }
+
+    #[test]
+    fn undoing_a_move_back_to_where_it_was_added_clears_the_mark() {
+        let mut pocket = Pocket::default();
+        pocket.add([file(r"C:\a\x.txt"), folder(r"C:\a\sub"), file(r"C:\a\sub\z.txt")]);
+        pocket.apply_moves(&[pair(r"C:\a\x.txt", r"C:\b\x.txt"), pair(r"C:\a\sub", r"C:\b\sub")]);
+        assert!(pocket.items().iter().all(|item| item.moved));
+        // 元に戻すと, 移動先から元の場所への組が来る(大文字と小文字の違いは同じ場所).
+        pocket.apply_moves(&[pair(r"C:\b\x.txt", r"c:\A\X.txt"), pair(r"C:\b\sub", r"C:\a\sub")]);
+        let items = pocket.items();
+        assert_eq!(items[0].path, r"c:\A\X.txt");
+        assert!(items.iter().all(|item| !item.moved));
+        assert_eq!(items[0].subtitle(), "from A");
+        assert_eq!(items[2].subtitle(), "from sub");
+    }
+
+    #[test]
+    fn undoing_one_of_two_moves_keeps_the_mark_until_it_is_back_where_it_was_added() {
+        let mut pocket = Pocket::default();
+        pocket.add([file(r"C:\a\x.txt")]);
+        pocket.apply_moves(&[pair(r"C:\a\x.txt", r"C:\b\x.txt")]);
+        pocket.apply_moves(&[pair(r"C:\b\x.txt", r"C:\c\x.txt")]);
+        pocket.apply_moves(&[pair(r"C:\c\x.txt", r"C:\b\x.txt")]);
+        assert_eq!(pocket.items()[0].subtitle(), "from b (moved)");
+        pocket.apply_moves(&[pair(r"C:\b\x.txt", r"C:\a\x.txt")]);
+        assert_eq!(pocket.items()[0].subtitle(), "from a");
     }
 
     #[test]
