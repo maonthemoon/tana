@@ -51,7 +51,9 @@ Windows向けの軽いファイルマネージャー. hikidashi(`maonthemoon/hik
 - Win32に長さ0のスライスを渡さない(`DrawTextW`などに空の文字を渡すと, USER32の中で不正なアクセスになって落ちる. 2026-12-11にT4で起きた. hikidashiの`draw_text`は空なら戻る形で, 写すときにそれが落ちていた). hikidashiから写すときは, こうした守りの行を消さない.
 - codex-loopの計画で依存を足す作業は, Codexがネットにつながらず取ってこられないので, `setup`か作業の前に`cargo fetch`する(T6で止まった).
 
-- 開発はRaspberry Pi(Linux)で行い, Windowsでの動作確認は会社PCで行う. こちらではWindowsでの動作確認ができない.
+- 開発はRaspberry Pi(Linux)で行う. Windowsでの動作確認は, 会社の環境に頼らないもの(画面, 操作, 日本語入力, 中身の表示, つながらない共有のパス)は自前のWindowsのPCで, 会社の環境でしか分からないもの(本物のBox, 会社のネットワークドライブ, 秘密度ラベル, Outlook/Teams, 会社の制限, 会社のファイルでの速さ)は会社PCで行う(F114).
+- 自前のPCの確認: `tools/own-pc/run.sh [-Cases M,V,J,R,P,N]`で, `bin/Tana.exe`, 辞書, `docs/manual.html`, 見本のファイル(`tools/own-pc/make-fixtures.py`), `tests/e2e/own-check.ps1`を送り, ログインしている画面の側で動かして, 結果(判定と画像)を`~/.cache/tana-own-pc/runs/<日時>`に持ってくる. 画像は自分で見て判定する. `own-check.ps1`はPowerShell 5.1で動く書き方にする. つなぎ先は手元の`~/.config/own-pc.env`(公開のリポジトリにPCの名前を書かない). PCの事実(SSH, タスクスケジューラー, 拡大率など)はスキル`machines`. 確かめる間は, 自前のPCはログインしたままで画面をロックしない.
+- 自前のPCで触ってよいもの: 作業用のフォルダー`%USERPROFILE%\sandbox\tana`, 棚の設定とログ(`%APPDATA%\Tana`, `%LOCALAPPDATA%\Tana`. 設定は始めに控えを取り, 終わったら戻す), 棚の起動. `Manual`で開いたマニュアルは, ブラウザーの使っている窓にタブで開くので閉じない(窓を閉じるとほかのタブも閉じる). 残ったタブはユーザーに伝える.
 - 本体はRust + Win32. Raspberry Piで`x86_64-pc-windows-gnu`向けにクロスコンパイルする. 画面はGPUで描く仕組みを使わず, 入力欄(パスの欄, 絞り込みの欄, 名前の変更)はWindows標準のテキストボックスにする(日本語入力のため).
 - 画面とOSに頼らない部分(並べ替え, 絞り込みの照合, パスの解釈, ポケットの中身の管理, 同じ名前のときの名前の付け方など)は, Windowsに依存しない別のクレートに分け, Raspberry Piの`cargo test`で確かめる.
 - 依存を変えたら`THIRD-PARTY-NOTICES.txt`を作り直す(hikidashiの`tools/make-notices.py`と同じ形).
