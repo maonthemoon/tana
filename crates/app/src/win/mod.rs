@@ -414,6 +414,16 @@ unsafe fn message_loop() -> Result<()> {
     }
 }
 
+/// 入力欄の日本語入力をオンかオフにする.
+unsafe fn set_ime_open(edit: HWND, open: bool) {
+    use windows::Win32::UI::Input::Ime::{ImmGetContext, ImmReleaseContext, ImmSetOpenStatus};
+    let context = ImmGetContext(edit);
+    if !context.is_invalid() {
+        let _ = ImmSetOpenStatus(context, open);
+        let _ = ImmReleaseContext(edit, context);
+    }
+}
+
 unsafe fn handle_window_shortcut(msg: &MSG) -> bool {
     if !matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
         return false;
@@ -626,6 +636,9 @@ unsafe fn window_proc_inner(
     let window = Rc::from_raw(state);
     match msg {
         WM_CREATE => {
+            // 一覧では日本語入力を使わない. 打った文字はローマ字のまま絞り込みの欄へ入る(F115).
+            // 使うと, 変換中の文字が画面の左上の小窓に出て, 絞り込みの欄が出なかった.
+            let _ = windows::Win32::UI::Input::Ime::ImmAssociateContextEx(hwnd, windows::Win32::UI::Input::Ime::HIMC::default(), 0);
             let path = wide_os(window.view.borrow().folder().as_os_str());
             let instance = (*(lp.0 as *const CREATESTRUCTW)).hInstance;
             let Ok(edit) = CreateWindowExW(
@@ -817,6 +830,8 @@ unsafe fn window_proc_inner(
                 let edit = window.filter_edit.get();
                 let _ = ShowWindow(edit, SW_SHOWNA);
                 let _ = SetFocus(Some(edit));
+                // 一覧で打ち始めた絞り込みは, 日本語入力をオフにして始める(F115). 漢字で打つときは欄の中でオンにする.
+                set_ime_open(edit, false);
                 SendMessageW(edit, WM_CHAR, Some(wp), Some(lp));
             }
             LRESULT(0)

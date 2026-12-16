@@ -527,7 +527,7 @@ impl Settings {
                     for (i, name) in ["Box folder", "Box Drive data folder"].into_iter().enumerate() {
                         let y = 49 + i as i32 * 46;
                         label(name, left, y, left + s(163), 22, c.text);
-                        label("Empty = found automatically", left, y + 20, left + s(163), 18, c.text_tertiary);
+                        label("Empty = auto-detect", left, y + 20, left + s(163), 18, c.text_tertiary);
                     }
                 }
             }

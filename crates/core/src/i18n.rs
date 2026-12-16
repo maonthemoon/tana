@@ -144,7 +144,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("Couldn't read the right-click menu of this file.", "このファイルの右クリックのメニューを読めなかった."),
     ("Box folder", "Boxのフォルダー"),
     ("Box Drive data folder", "Box Driveのデータのフォルダー"),
-    ("Empty = found automatically", "空なら自動で見つける"),
+    ("Empty = auto-detect", "空なら自動で見つける"),
     // hikidashiから入れたときの知らせの題. 下の行は名前に` and `を含むことがあるので`messages`で組む
     ("Added 1 item to Tana's Pocket", "棚のポケットに入れました(1件)"),
     ("Added {} items to Tana's Pocket", "棚のポケットに入れました({0}件)"),
